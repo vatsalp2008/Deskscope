@@ -2,6 +2,14 @@
 # stage can be tested and benchmarked on recorded frames.
 
 add_library(deskscope_core
+  src/features.cpp
+  src/imgproc.cpp
+  src/morphology.cpp
+  src/recognise.cpp
+  src/regions.cpp
+  src/retrieval.cpp
+  src/shape.cpp
+  src/threshold.cpp
   src/version.cpp
 )
 add_library(Deskscope::core ALIAS deskscope_core)

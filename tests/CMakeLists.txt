@@ -15,6 +15,12 @@ endif()
 include(GoogleTest)
 
 add_executable(deskscope_tests
+  test_features.cpp
+  test_imgproc.cpp
+  test_recognise.cpp
+  test_retrieval.cpp
+  test_segment.cpp
+  test_shape.cpp
   test_version.cpp
 )
 target_link_libraries(deskscope_tests PRIVATE Deskscope::core GTest::gtest_main deskscope_warnings)

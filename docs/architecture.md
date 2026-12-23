@@ -20,12 +20,13 @@ flowchart LR
 
 | Module | Responsibility | Status |
 |---|---|---|
-| `core/` | The vision library: no windows, no camera, no clock, so every stage runs on recorded frames in tests and benchmarks | version info only |
-| `core` · imgproc | Filters written on raw pixels: blur, gradients, quantisation, cartoon, colour effects | planned |
-| `core` · segment | Thresholding, morphology, connected regions, moments | planned |
-| `core` · features | Shape features, colour histograms, texture energies | planned |
-| `core` · recognise | Scaled-Euclidean kNN, embedding nearest neighbour, the trained CNN; unknown-object rejection | planned |
-| `core` · retrieval | Ranking a gallery by feature distance | planned |
+| `core/` | The vision library: no windows, no camera, no clock, so every stage runs on recorded frames in tests and benchmarks | classical modules done |
+| `core` · imgproc | Filters written on raw pixels: blur, gradients, quantisation, cartoon, colour and depth effects | done, tested against OpenCV |
+| `core` · segment | Thresholding, morphology, connected regions | done, tested against OpenCV |
+| `core` · shape | Moments, the oriented bounding box, invariant shape features | done, tested against OpenCV |
+| `core` · features | Colour histograms, texture descriptors | done |
+| `core` · recognise | Scaled-Euclidean kNN, embedding nearest neighbour, the trained CNN; unknown-object rejection | kNN and unknown-object rejection done; embedding and CNN planned |
+| `core` · retrieval | Ranking a gallery by feature distance | done |
 | `core` · geometry | Camera calibration, target and marker pose, the table plane, measurement in centimetres | planned |
 | `core` · depth | Monocular depth through ONNX Runtime, with temporal stabilisation | planned |
 | `app/` | The live program: source, pipeline, overlay, controls | frame viewer |

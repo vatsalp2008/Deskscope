@@ -13,7 +13,7 @@ The classical stages are written in C++ on raw pixels and run live; the networks
 ## Roadmap
 
 - [x] **Scaffold:** CMake presets, CI on macOS and Ubuntu, app shell, pinned model downloads
-- [ ] **Core library:** filters, segmentation, features and recognition, each tested against OpenCV
+- [x] **Core library:** filters, segmentation, features and recognition, each tested against OpenCV
 - [ ] **Live pipeline:** camera and replay, object segmentation, kNN recognition, learning new objects, unknown-object detection
 - [ ] **Geometry:** calibration, the table plane, sizes in centimetres, AR labels and 3D objects, ArUco markers
 - [ ] **Deep recognition:** monocular depth with stabilisation, an embedding recogniser, a CNN trained on your objects
