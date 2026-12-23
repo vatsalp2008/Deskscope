@@ -5,68 +5,39 @@ on:
     branches: [main]
   pull_request:
 
-# A newer push to the same branch replaces a run still in progress, so a
-# burst of pushes does not queue a macOS job for each.
+# A newer push to the same branch replaces a run still in progress.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Homebrew OpenCV 4 with ONNX Runtime: the full build
-          - name: macOS (OpenCV 4, ONNX Runtime)
-            os: macos-15
-            preset: macos
-          # Ubuntu's OpenCV without ONNX Runtime: checks everything builds
-          # and runs without the deep models
-          - name: Ubuntu (system OpenCV, no ONNX Runtime)
-            os: ubuntu-24.04
-            preset: linux
-
+  # Ubuntu's OpenCV without ONNX Runtime: checks everything builds and runs
+  # without the deep models. The macOS build with ONNX Runtime and Core ML is
+  # in macos.yml, kept separate because hosted macOS runners are sometimes
+  # unavailable for long stretches.
+  ubuntu:
+    name: Ubuntu (system OpenCV, no ONNX Runtime)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install opencv@4 onnxruntime
-
-      - name: Install dependencies (Ubuntu)
-        if: runner.os == 'Linux'
+      - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libopencv-dev
 
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DDESKSCOPE_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset linux -DDESKSCOPE_WARNINGS_AS_ERRORS=ON
 
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }} -j 4
+        run: cmake --build --preset linux -j 4
 
       - name: Test
-        run: ctest --preset ${{ matrix.preset }}
+        run: ctest --preset linux
 
-      # Starting the app loads OpenCV's video I/O. On the macOS runner,
-      # Homebrew's opencv@4 bottle has been built against a different FFmpeg
-      # than the one installed with it and fails to load, so this smoke test
-      # runs on Linux only; the library tests above cover both. The same goes
-      # for the tools that read or write video.
-      - name: Start the app and the video tools
-        if: runner.os == 'Linux'
+      - name: Start the app and every tool
         run: |
           ./build/bin/deskscope --version
-          ./build/bin/deskscope-bench --help
-          ./build/bin/deskscope-render --help
-
-      # These tools load no video I/O, so they start on both runners.
-      - name: Start the tools
-        run: |
-          ./build/bin/deskscope-crops --help
-          ./build/bin/deskscope-db --help
-          ./build/bin/deskscope-eval --help
-          ./build/bin/deskscope-search --help
+          for tool in crops db eval search bench render calibrate ar; do
+            ./build/bin/deskscope-$tool --help > /dev/null
+          done

@@ -1,0 +1,44 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Homebrew OpenCV 4 with ONNX Runtime: the full build, with the network
+  # runners compiled in. Model tests skip, since CI downloads no models.
+  macos:
+    name: macOS (OpenCV 4, ONNX Runtime)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: brew install opencv@4 onnxruntime
+
+      - name: Configure
+        run: cmake --preset macos -DDESKSCOPE_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset macos -j 4
+
+      - name: Test
+        run: ctest --preset macos
+
+      # Starting the app or a tool that reads video loads OpenCV's video I/O,
+      # and on this runner Homebrew's opencv@4 has been built against a
+      # different FFmpeg than the one installed with it, so it fails to load.
+      # Only the tools without video I/O are started here; ci.yml starts them
+      # all on Ubuntu.
+      - name: Start the tools without video I/O
+        run: |
+          for tool in crops db eval search; do
+            ./build/bin/deskscope-$tool --help > /dev/null
+          done

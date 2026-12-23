@@ -393,6 +393,10 @@ std::unique_ptr<Occluder> makeOccluder(const Options& opt, cv::Size frameSize) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc > 1 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")) {
+    usage();
+    return 0;
+  }
   const std::optional<Options> parsed = parse(argc, argv);
   if (!parsed) {
     usage();
