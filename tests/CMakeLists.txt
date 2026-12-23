@@ -16,6 +16,7 @@ include(GoogleTest)
 
 add_executable(deskscope_tests
   test_ar_scene.cpp
+  test_crop.cpp
   test_dataset.cpp
   test_depth.cpp
   test_depth_stabiliser.cpp
@@ -27,6 +28,7 @@ add_executable(deskscope_tests
   test_onnx_model.cpp
   test_pipeline.cpp
   test_recognise.cpp
+  test_recogniser.cpp
   test_retrieval.cpp
   test_segment.cpp
   test_shape.cpp

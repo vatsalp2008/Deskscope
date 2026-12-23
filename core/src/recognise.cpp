@@ -32,6 +32,28 @@ constexpr double kMinDeviation = 1e-6;
 // Floor on a category's radius in novelty(); see recognise.h.
 constexpr double kMinCategoryRadius = 0.15;
 
+bool hasDirection(const std::vector<float>& v) {
+  return std::any_of(v.begin(), v.end(), [](float x) { return x != 0.0f; });
+}
+
+// Cosine distance of two vectors of the same length, as cosineDistance in
+// retrieval.h computes it, except that a vector of zeros, which has no
+// direction to compare, counts as unrelated to anything: distance 1, as for
+// perpendicular vectors, rather than an error. Only a stored example can be
+// all zeros; queries are rejected up front.
+double cosineDistanceOrOne(const std::vector<float>& a, const std::vector<float>& b) {
+  double dot = 0.0, aa = 0.0, bb = 0.0;
+  for (std::size_t i = 0; i < a.size(); i++) {
+    const double x = a[i], y = b[i];
+    dot += x * y;
+    aa += x * x;
+    bb += y * y;
+  }
+  if (aa <= 0.0 || bb <= 0.0) return 1.0;
+  // rounding can take identical vectors a hair outside [0, 2]
+  return std::clamp(1.0 - dot / std::sqrt(aa * bb), 0.0, 2.0);
+}
+
 double scaledDistance(const std::vector<float>& a, const std::vector<float>& b,
                       const std::vector<float>& sigma) {
   double sum = 0.0;
@@ -311,6 +333,35 @@ double ObjectDB::novelty(const std::vector<float>& features) const {
   }
 
   return best;
+}
+
+Classification classifyByCosine(const ObjectDB& db, const std::vector<float>& features) {
+  db.requireQuery(features, "classifyByCosine");
+  require(hasDirection(features), "classifyByCosine",
+          "feature vector is all zeros, so it has no direction");
+  const std::vector<ObjectEntry>& entries = db.entries();
+
+  std::size_t best = 0;
+  double bestDistance = -1.0;
+  for (std::size_t i = 0; i < entries.size(); i++) {
+    const double d = cosineDistanceOrOne(features, entries[i].features);
+    if (bestDistance < 0.0 || d < bestDistance) {
+      bestDistance = d;
+      best = i;
+    }
+  }
+
+  Classification result;
+  result.label = entries[best].label;
+  result.distance = bestDistance;
+
+  // second pass for the nearest example of any other label
+  for (const ObjectEntry& e : entries) {
+    if (e.label == result.label) continue;
+    const double d = cosineDistanceOrOne(features, e.features);
+    if (!result.runnerUp || d < *result.runnerUp) result.runnerUp = d;
+  }
+  return result;
 }
 
 }  // namespace deskscope

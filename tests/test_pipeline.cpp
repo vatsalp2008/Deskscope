@@ -102,10 +102,11 @@ ds::ObjectPipeline trainedPipeline() {
   ds::ObjectPipeline p;
   for (Shape s : kLearned) {
     for (const Pose& pose : kTrainPoses) {
-      const ds::FrameResult r = p.process(frameWith(s, pose));
+      const cv::Mat frame = frameWith(s, pose);
+      const ds::FrameResult r = p.process(frame);
       const ds::Detection* d = r.primaryDetection();
       if (d == nullptr) throw std::runtime_error("training frame did not segment");
-      p.learn(*d, nameOf(s));
+      p.learn(frame, *d, nameOf(s));
     }
   }
   return p;
@@ -118,7 +119,7 @@ TEST(ObjectPipeline, RecognisesShapesInNewPosesFromOtherExamples) {
   ASSERT_EQ(p.database().size(), 12u);
 
   for (const bool knn : {false, true}) {
-    p.settings().useKnn = knn;
+    p.shape().settings().useKnn = knn;
     for (Shape s : kLearned) {
       for (const Pose& pose : kTestPoses) {
         const ds::FrameResult r = p.process(frameWith(s, pose));
@@ -128,9 +129,9 @@ TEST(ObjectPipeline, RecognisesShapesInNewPosesFromOtherExamples) {
         EXPECT_EQ(d->status, ds::DetectionStatus::Known)
             << nameOf(s) << " at " << pose.angle << " deg, knn " << knn;
         EXPECT_EQ(d->displayLabel(), nameOf(s)) << pose.angle << " deg, knn " << knn;
-        ASSERT_TRUE(d->novelty.has_value());
+        ASSERT_TRUE(d->score.has_value());
         // measured at most 0.64 radii for these poses, against 2.5 allowed
-        EXPECT_LT(*d->novelty, 1.0);
+        EXPECT_LT(*d->score, 1.0);
       }
     }
   }
@@ -171,13 +172,13 @@ TEST(ObjectPipeline, FlagsAnUnseenShapeAsUnknown) {
     // the classifier still has a nearest guess; it is the novelty that
     // refuses it
     ASSERT_TRUE(d->match.has_value());
-    ASSERT_TRUE(d->novelty.has_value());
-    EXPECT_GT(*d->novelty, p.settings().noveltyThreshold);
+    ASSERT_TRUE(d->score.has_value());
+    EXPECT_GT(*d->score, p.recogniser().threshold());
   }
 
   // The threshold is what decides: raised past the triangle's novelty
   // (measured at 9 to 10 radii), the nearest guess is accepted.
-  p.settings().noveltyThreshold = 50.0;
+  p.recogniser().setThreshold(50.0);
   const ds::FrameResult r = p.process(frameWith(Shape::Triangle, kTestPoses[0]));
   ASSERT_NE(r.primaryDetection(), nullptr);
   EXPECT_TRUE(r.primaryDetection()->known());
@@ -190,7 +191,7 @@ TEST(ObjectPipeline, CallsEverythingUnknownBeforeAnythingIsLearned) {
   ASSERT_NE(d, nullptr);
   EXPECT_EQ(d->status, ds::DetectionStatus::Unknown);
   EXPECT_FALSE(d->match.has_value());
-  EXPECT_FALSE(d->novelty.has_value());
+  EXPECT_FALSE(d->score.has_value());
 }
 
 TEST(ObjectPipeline, ReportsButDoesNotRecogniseRegionsCutOffByTheFrameEdge) {
@@ -205,7 +206,7 @@ TEST(ObjectPipeline, ReportsButDoesNotRecogniseRegionsCutOffByTheFrameEdge) {
   EXPECT_EQ(d.status, ds::DetectionStatus::CutOff);
   EXPECT_EQ(d.displayLabel(), "cut off");
   EXPECT_FALSE(d.match.has_value());
-  EXPECT_THROW(p.learn(d, "bar"), std::invalid_argument);
+  EXPECT_THROW(p.learn(img, d, "bar"), std::invalid_argument);
   EXPECT_EQ(p.database().size(), 12u);
 
   p.settings().recogniseBorderRegions = true;
@@ -255,10 +256,11 @@ TEST(ObjectPipeline, FindsNothingToRecogniseOnBlankPaper) {
   // whatever it marks spreads to the frame edge. That has to come out as cut
   // off, never as an object to name or learn.
   ds::ObjectPipeline p = trainedPipeline();
-  const ds::FrameResult r = p.process(cv::Mat(480, 640, CV_8UC3, synthetic::kPaper));
+  const cv::Mat paper(480, 640, CV_8UC3, synthetic::kPaper);
+  const ds::FrameResult r = p.process(paper);
   for (const ds::Detection& d : r.detections) {
     EXPECT_EQ(d.status, ds::DetectionStatus::CutOff);
-    EXPECT_THROW(p.learn(d, "paper"), std::invalid_argument);
+    EXPECT_THROW(p.learn(paper, d, "paper"), std::invalid_argument);
   }
 }
 
@@ -289,7 +291,7 @@ TEST(AutoLearner, LearnsAnUnknownObjectHeldStill) {
   const int needed = 1 + s.samples * s.every;
   std::optional<std::string> learned;
   for (int i = 1; i <= needed; i++) {
-    learned = learner.update(p.process(frame), p);
+    learned = learner.update(frame, p.process(frame), p);
     if (i < needed) {
       ASSERT_FALSE(learned.has_value()) << "learned after only " << i << " frames";
     }
@@ -327,13 +329,13 @@ TEST(AutoLearner, IgnoresKnownObjectsAndObjectsOnTheMove) {
 
   const cv::Mat known = frameWith(Shape::L, kTestPoses[0]);
   for (int i = 0; i < 3 * needed; i++) {
-    ASSERT_FALSE(learner.update(p.process(known), p).has_value());
+    ASSERT_FALSE(learner.update(known, p.process(known), p).has_value());
   }
 
   // an unknown object sliding 6 pixels a frame never counts as still
   for (int i = 0; i < 3 * needed; i++) {
     const cv::Mat moving = frameWith(Shape::Triangle, {30, 1.0, {150.0 + 6 * i, 240}});
-    ASSERT_FALSE(learner.update(p.process(moving), p).has_value()) << "frame " << i;
+    ASSERT_FALSE(learner.update(moving, p.process(moving), p).has_value()) << "frame " << i;
   }
   EXPECT_EQ(p.database().size(), 12u);
 }
@@ -345,19 +347,20 @@ TEST(AutoLearner, LearnsAgainOnlyOnceTheObjectHasLeft) {
 
   const cv::Mat triangle = frameWith(Shape::Triangle, kTestPoses[2]);
   std::optional<std::string> learned;
-  for (int i = 0; i < needed; i++) learned = learner.update(p.process(triangle), p);
+  for (int i = 0; i < needed; i++) learned = learner.update(triangle, p.process(triangle), p);
   ASSERT_EQ(learned, std::optional<std::string>("object-1"));
 
   // With the threshold below any novelty, so that everything is unknown, the
   // same object left in place is still not learned a second time...
-  p.settings().noveltyThreshold = -1.0;
+  p.recogniser().setThreshold(-1.0);
   for (int i = 0; i < 3 * needed; i++) {
-    ASSERT_FALSE(learner.update(p.process(triangle), p).has_value());
+    ASSERT_FALSE(learner.update(triangle, p.process(triangle), p).has_value());
   }
 
   // ...until it leaves the frame, and then it is learned afresh.
-  learner.update(p.process(cv::Mat(480, 640, CV_8UC3, synthetic::kPaper)), p);
-  for (int i = 0; i < needed; i++) learned = learner.update(p.process(triangle), p);
+  const cv::Mat paper(480, 640, CV_8UC3, synthetic::kPaper);
+  learner.update(paper, p.process(paper), p);
+  for (int i = 0; i < needed; i++) learned = learner.update(triangle, p.process(triangle), p);
   EXPECT_EQ(learned, std::optional<std::string>("object-2"));
 }
 

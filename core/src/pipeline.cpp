@@ -50,10 +50,17 @@ const Detection* FrameResult::primaryDetection() const {
 }
 
 ObjectPipeline::ObjectPipeline(PipelineSettings settings, ObjectDB database)
-    : settings_(settings), db_(std::move(database)) {}
+    : settings_(settings), shape_(std::move(database)) {}
 
 FrameResult ObjectPipeline::process(const cv::Mat& bgr) const {
   detail::requireType(bgr, CV_8UC3, "ObjectPipeline::process", "frame");
+  FrameResult result = measure(bgr);
+  recognise(bgr, result);
+  return result;
+}
+
+FrameResult ObjectPipeline::measure(const cv::Mat& bgr) const {
+  detail::requireType(bgr, CV_8UC3, "ObjectPipeline::measure", "frame");
 
   FrameResult result;
   const ThresholdResult t = thresholdFrame(bgr, settings_.saturationWeight, settings_.sampleStride);
@@ -68,35 +75,37 @@ FrameResult ObjectPipeline::process(const cv::Mat& bgr) const {
     d.region = region;
     d.features = measureRegion(result.regions.labels, region);
     d.featureVector = shapeFeatureVector(d.features);
-
-    if (region.touchesBorder && !settings_.recogniseBorderRegions) {
-      d.status = DetectionStatus::CutOff;
-    } else if (db_.empty()) {
-      d.status = DetectionStatus::Unknown;  // nothing to compare against yet
-    } else {
-      d.match = settings_.useKnn ? db_.classifyKnn(d.featureVector, settings_.k)
-                                 : db_.classify(d.featureVector);
-      d.novelty = db_.novelty(d.featureVector);
-      // The novelty test decides known or unknown whichever classifier named
-      // the object, because it is the part judged against objects never
-      // learned.
-      d.status = *d.novelty > settings_.noveltyThreshold ? DetectionStatus::Unknown
-                                                         : DetectionStatus::Known;
-    }
+    d.status = region.touchesBorder && !settings_.recogniseBorderRegions ? DetectionStatus::CutOff
+                                                                         : DetectionStatus::Unknown;
     result.detections.push_back(std::move(d));
   }
   return result;
 }
 
-void ObjectPipeline::learn(const Detection& detection, const std::string& label) {
-  detail::require(detection.status != DetectionStatus::CutOff, "ObjectPipeline::learn",
-                  "the object runs off the edge of the frame, so its features describe a "
-                  "fragment of it");
-  db_.add(label, detection.featureVector);
+void ObjectPipeline::recognise(const cv::Mat& bgr, FrameResult& result) const {
+  const Recogniser& r = recogniser();
+  for (Detection& d : result.detections) {
+    if (d.status == DetectionStatus::CutOff) continue;
+    d.status = DetectionStatus::Unknown;
+    d.match.reset();
+    d.score.reset();
+    d.by = r.kind();
+    if (!r.ready()) continue;  // nothing to compare against yet
+
+    Recognition answer = r.classify(bgr, d);
+    d.status = answer.unknown ? DetectionStatus::Unknown : DetectionStatus::Known;
+    d.match = std::move(answer.match);
+    d.score = answer.score;
+  }
+}
+
+void ObjectPipeline::learn(const cv::Mat& frame, const Detection& detection,
+                           const std::string& label) {
+  recogniser().learn(frame, detection, label);
 }
 
 std::string ObjectPipeline::nextObjectName() const {
-  const std::vector<std::string> taken = db_.labels();
+  const std::vector<std::string> taken = recogniser().labels();
   const std::set<std::string> used(taken.begin(), taken.end());
   for (int n = 1;; n++) {
     std::string name = "object-" + std::to_string(n);
@@ -114,17 +123,25 @@ void AutoLearner::reset() {
   streak_ = 0;
   lastCentroid_.reset();
   samples_.clear();
+  samplesFor_ = nullptr;
 }
 
-std::optional<std::string> AutoLearner::update(const FrameResult& frame,
+std::optional<std::string> AutoLearner::update(const cv::Mat& frame, const FrameResult& result,
                                                ObjectPipeline& pipeline) {
-  const Detection* d = frame.primaryDetection();
+  const Detection* d = result.primaryDetection();
+  Recogniser& recogniser = pipeline.recogniser();
 
   // Nothing measurable in view: the object has gone, so the next one placed
-  // may be learned.
-  if (d == nullptr || d->status == DetectionStatus::CutOff) {
+  // may be learned. A recogniser that cannot learn is treated the same way,
+  // so switching to one that can starts afresh.
+  if (d == nullptr || d->status == DetectionStatus::CutOff || !recogniser.canLearn()) {
     reset();
     return std::nullopt;
+  }
+  if (samplesFor_ != &recogniser) {
+    samples_.clear();
+    streak_ = 0;
+    samplesFor_ = &recogniser;
   }
 
   const cv::Point2d c = d->region.centroid;
@@ -141,11 +158,11 @@ std::optional<std::string> AutoLearner::update(const FrameResult& frame,
   }
 
   streak_++;
-  if (streak_ % settings_.every == 0) samples_.push_back(d->featureVector);
+  if (streak_ % settings_.every == 0) samples_.push_back(recogniser.describe(frame, *d));
   if (collected() < settings_.samples) return std::nullopt;
 
   const std::string name = pipeline.nextObjectName();
-  for (const std::vector<float>& s : samples_) pipeline.database().add(name, s);
+  for (const std::vector<float>& s : samples_) recogniser.examples()->add(name, s);
   armed_ = false;
   streak_ = 0;
   samples_.clear();

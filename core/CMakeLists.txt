@@ -26,6 +26,7 @@ endif()
 
 add_library(deskscope_core
   src/ar_scene.cpp
+  src/crop.cpp
   src/dataset.cpp
   src/depth.cpp
   src/depth_stabiliser.cpp
@@ -40,6 +41,7 @@ add_library(deskscope_core
   src/overlay.cpp
   src/pipeline.cpp
   src/recognise.cpp
+  src/recogniser.cpp
   src/regions.cpp
   src/retrieval.cpp
   src/shape.cpp

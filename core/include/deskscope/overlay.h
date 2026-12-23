@@ -30,9 +30,9 @@ void drawOutlinedText(cv::Mat& img, const std::string& text, cv::Point origin, d
 // One detection: its oriented box, axis and centroid in the colour of its
 // status, its name above the box, and a question-mark badge if it is
 // unknown. The primary object is drawn heavier, with a second line giving
-// the distance to its match and its novelty, the two numbers that decide
-// what it is called; the others get only their name, to keep a busy desk
-// readable.
+// the numbers that decide what it is called (the distance to its match and
+// its novelty, or the CNN's probability); the others get only their name, to
+// keep a busy desk readable.
 //
 // img: 8UC3, drawn on in place.
 void drawDetection(cv::Mat& img, const Detection& detection, bool primary);

@@ -1,10 +1,11 @@
 // The object pipeline: one frame in, every object on the desk found, measured
 // and named.
 //
-// This strings together the stages of segment.h, shape.h and recognise.h in
+// This strings together the stages of segment.h, shape.h and recogniser.h in
 // the order a frame needs them: threshold, clean up, label the regions,
-// measure each one, then ask the object database what it is and whether it
-// is anything known at all.
+// measure each one, then ask a recogniser what it is and whether it is
+// anything known at all. The recogniser is the shape database unless another
+// is chosen.
 //
 // Like the rest of core it is pure: no camera, no window and no clock. The
 // app feeds it camera frames and the tools feed it image files, and both get
@@ -15,13 +16,16 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <opencv2/core.hpp>
 
+#include "deskscope/detection.h"
 #include "deskscope/recognise.h"
+#include "deskscope/recogniser.h"
 #include "deskscope/segment.h"
 #include "deskscope/shape.h"
 
@@ -51,44 +55,6 @@ struct PipelineSettings {
   // nothing is named. Turn it on only when objects are deliberately larger
   // than the frame.
   bool recogniseBorderRegions = false;
-
-  // The classifier: nearest neighbour, or a vote among the k nearest.
-  bool useKnn = false;
-  int k = 3;
-
-  // How far outside the nearest known object a region may sit, in units of
-  // that object's own radius (ObjectDB::novelty), before it is called
-  // unknown. Tuned on frames of trained and never-trained objects; the
-  // deskscope-eval tool's --sweep measures the trade-off for a database.
-  double noveltyThreshold = 2.5;
-};
-
-enum class DetectionStatus {
-  Known,    // matched a learned object within the novelty threshold
-  Unknown,  // unlike every learned object, or nothing is learned yet
-  CutOff,   // touches the frame edge, so not recognised; see PipelineSettings
-};
-
-// One object region in a frame.
-struct Detection {
-  RegionStats region;                // area, centroid, box, border contact
-  RegionFeatures features;           // shape and the oriented box
-  std::vector<float> featureVector;  // shapeFeatureVector(features): what the database stores
-  DetectionStatus status = DetectionStatus::Unknown;
-
-  // The database's answer. Set for every region that is not cut off once
-  // anything has been learned. For an Unknown detection it is the nearest
-  // guess, kept because how near the miss was is worth showing.
-  std::optional<Classification> match;
-
-  // ObjectDB::novelty of featureVector; set together with match.
-  std::optional<double> novelty;
-
-  bool known() const { return status == DetectionStatus::Known; }
-
-  // What to call it on screen: the matched label when known, otherwise
-  // "unknown" or "cut off".
-  std::string displayLabel() const;
 };
 
 // Everything the pipeline found in one frame.
@@ -108,39 +74,74 @@ struct FrameResult {
   const Detection* primaryDetection() const;
 };
 
-// The pipeline and the object database it recognises against.
+// The pipeline and the recogniser that names what it finds.
 //
-// It owns the database, so learning an object changes what the next frame is
-// recognised as, with no second copy to keep in step.
+// It owns the shape recogniser and its database, so learning an object
+// changes what the next frame is recognised as, with no second copy to keep
+// in step. Another recogniser can be set in its place; the shape one stays,
+// ready to be switched back to.
 class ObjectPipeline {
  public:
+  // database: the shape recogniser's examples.
   explicit ObjectPipeline(PipelineSettings settings = {}, ObjectDB database = {});
 
-  // Runs every stage on one frame.
+  // Runs every stage on one frame: measure, then name.
   //
   // bgr: 8UC3.
   FrameResult process(const cv::Mat& bgr) const;
 
+  // Every stage but naming: each detection comes back Unknown with no match,
+  // or CutOff. Followed by recognise, the same as process; apart, so an
+  // evaluation can measure a frame once and try several recognisers on the
+  // same regions.
+  FrameResult measure(const cv::Mat& bgr) const;
+
+  // Names every detection that is not cut off with the active recogniser,
+  // replacing any earlier answer. If the recogniser is not ready, they are
+  // left Unknown with no match.
+  //
+  // bgr: the 8UC3 frame result was measured from.
+  void recognise(const cv::Mat& bgr, FrameResult& result) const;
+
   PipelineSettings& settings() { return settings_; }
   const PipelineSettings& settings() const { return settings_; }
-  ObjectDB& database() { return db_; }
-  const ObjectDB& database() const { return db_; }
 
-  // Adds a detection to the database under label: how the object under the
-  // camera gets its name.
+  // The shape recogniser: the default, and the one that needs no network.
+  ShapeRecogniser& shape() { return shape_; }
+  const ShapeRecogniser& shape() const { return shape_; }
+
+  // The shape recogniser's database.
+  ObjectDB& database() { return shape_.database(); }
+  const ObjectDB& database() const { return shape_.database(); }
+
+  // The recogniser that names detections: the shape one unless another was
+  // set.
+  Recogniser& recogniser() { return other_ ? *other_ : static_cast<Recogniser&>(shape_); }
+  const Recogniser& recogniser() const {
+    return other_ ? *other_ : static_cast<const Recogniser&>(shape_);
+  }
+
+  // Names detections with another recogniser from now on, or with the shape
+  // one again if nullptr. Shared rather than handed over, so the app can keep
+  // every recogniser it has loaded and switch between them without loading a
+  // network again.
+  void setRecogniser(std::shared_ptr<Recogniser> recogniser) { other_ = std::move(recogniser); }
+
+  // Teaches the active recogniser a detection under label: how the object
+  // under the camera gets its name. See Recogniser::learn for the errors;
+  // notably the CNN cannot learn.
   //
-  // Throws std::invalid_argument if the detection is cut off (its features
-  // describe a fragment, not the object) or the label is not one the
-  // database can store; see ObjectDB::add.
-  void learn(const Detection& detection, const std::string& label);
+  // frame: the 8UC3 frame the detection was measured in.
+  void learn(const cv::Mat& frame, const Detection& detection, const std::string& label);
 
   // The name for an object learned without being named: "object-N" with the
-  // smallest N from 1 that is not already a label.
+  // smallest N from 1 that is not already a label of the active recogniser.
   std::string nextObjectName() const;
 
  private:
   PipelineSettings settings_;
-  ObjectDB db_;
+  ShapeRecogniser shape_;
+  std::shared_ptr<Recogniser> other_;
 };
 
 // How patient automatic learning is.
@@ -174,9 +175,17 @@ class AutoLearner {
   explicit AutoLearner(AutoLearnSettings settings = {});
 
   // Feeds one processed frame. When the primary object has been unknown and
-  // still for long enough, adds its samples to the pipeline's database under
+  // still for long enough, adds its samples to the active recogniser under
   // pipeline.nextObjectName() and returns that name.
-  std::optional<std::string> update(const FrameResult& frame, ObjectPipeline& pipeline);
+  //
+  // A sample is what that recogniser stores (Recogniser::describe): the
+  // shape features, or the embedding. A recogniser that cannot learn is
+  // never fed, and switching recognisers starts the count again, since
+  // samples of one kind mean nothing to another.
+  //
+  // frame: the 8UC3 frame result came from.
+  std::optional<std::string> update(const cv::Mat& frame, const FrameResult& result,
+                                    ObjectPipeline& pipeline);
 
   // Measurements collected for the object now in view, 0 to settings().samples.
   int collected() const { return static_cast<int>(samples_.size()); }
@@ -196,6 +205,7 @@ class AutoLearner {
   int streak_ = 0;
   std::optional<cv::Point2d> lastCentroid_;
   std::vector<std::vector<float>> samples_;
+  const Recogniser* samplesFor_ = nullptr;  // whose samples they are
 };
 
 }  // namespace deskscope

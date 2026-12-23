@@ -154,6 +154,8 @@ class ObjectDB {
   double novelty(const std::vector<float>& features) const;
 
  private:
+  friend Classification classifyByCosine(const ObjectDB& db, const std::vector<float>& features);
+
   void requireExample(const std::string& label, const std::vector<float>& features,
                       const char* where) const;
   void requireQuery(const std::vector<float>& features, const char* where) const;
@@ -162,5 +164,29 @@ class ObjectDB {
   std::vector<ObjectEntry> entries_;
   std::vector<float> sigma_;
 };
+
+// ---------------------------------------------------------------------------
+// Cosine distance, for image embeddings
+//
+// An embedding is hundreds of values that mean nothing one at a time, so
+// there is no per-feature spread worth scaling by, as there is for the shape
+// features. What carries the meaning is the direction: two crops of the same
+// object point the same way, whatever their overall magnitude, which moves
+// with contrast and lighting. Cosine distance compares directions only.
+//
+// An ObjectDB holds the embeddings just as it holds shape features, and is
+// saved the same way; classifyByCosine reads it under cosine distance
+// (1 - cos of the angle, as cosineDistance in retrieval.h) instead of its
+// own scaled Euclidean one.
+// ---------------------------------------------------------------------------
+
+// Nearest neighbour under cosine distance, with runnerUp as for
+// ObjectDB::classify. Ties go to the example stored first. A stored example
+// of all zeros has no direction and counts as unrelated to anything, at
+// distance 1.
+//
+// Throws std::logic_error on an empty database, std::invalid_argument if the
+// length of features differs from db.dimension() or features is all zeros.
+Classification classifyByCosine(const ObjectDB& db, const std::vector<float>& features);
 
 }  // namespace deskscope

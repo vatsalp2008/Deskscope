@@ -46,22 +46,41 @@ void drawUnknownBadge(cv::Mat& img, cv::Point2d at, int radius) {
               cv::Scalar(0, 0, 0), 2, cv::LINE_AA);
 }
 
-// The second line under a primary object's name: the numbers behind it.
+// The second line under a primary object's name: the numbers behind it, in
+// the units of the recogniser that named it.
 std::string detailLine(const Detection& d) {
+  if (d.status == DetectionStatus::CutOff) return "touches the frame edge";
+  if (!d.match || !d.score) return d.status == DetectionStatus::Unknown ? "nothing learned yet" : "";
+
+  const bool unknown = d.status == DetectionStatus::Unknown;
+  const char* label = d.match->label.c_str();
+  const double score = *d.score;
   char buf[128];
-  switch (d.status) {
-    case DetectionStatus::CutOff:
-      return "touches the frame edge";
-    case DetectionStatus::Unknown:
-      if (!d.match || !d.novelty) return "nothing learned yet";
-      std::snprintf(buf, sizeof(buf), "nearest %s, novelty %.1f", d.match->label.c_str(),
-                    *d.novelty);
+  switch (d.by) {
+    case RecogniserKind::Cnn:
+      if (unknown) {
+        std::snprintf(buf, sizeof(buf), "best %s, p %.2f", label, score);
+      } else {
+        std::snprintf(buf, sizeof(buf), "p %.2f", score);
+      }
       return buf;
-    case DetectionStatus::Known:
+    case RecogniserKind::Embedding:
+      if (unknown) {
+        std::snprintf(buf, sizeof(buf), "nearest %s, cos %.2f", label, score);
+      } else if (d.match->runnerUp) {
+        std::snprintf(buf, sizeof(buf), "cos %.2f  next %.2f", score, *d.match->runnerUp);
+      } else {
+        std::snprintf(buf, sizeof(buf), "cos %.2f", score);
+      }
+      return buf;
+    case RecogniserKind::Shape:
       break;
   }
-  if (!d.match || !d.novelty) return "";
-  std::snprintf(buf, sizeof(buf), "dist %.2f  novelty %.1f", d.match->distance, *d.novelty);
+  if (unknown) {
+    std::snprintf(buf, sizeof(buf), "nearest %s, novelty %.1f", label, score);
+  } else {
+    std::snprintf(buf, sizeof(buf), "dist %.2f  novelty %.1f", d.match->distance, score);
+  }
   return buf;
 }
 
