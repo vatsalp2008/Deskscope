@@ -35,6 +35,7 @@ add_library(deskscope_core
   src/imgproc.cpp
   src/markers.cpp
   src/morphology.cpp
+  src/occlusion.cpp
   src/onnx_model.cpp
   src/onnx_session.cpp
   src/overlay.cpp

@@ -48,6 +48,7 @@ The world is attached to the target and measured in its own units: squares for t
 | `feature_target.h` | A picture as the target: feature matching, a RANSAC homography, planar pose, optical-flow tracking between detections |
 | `markers.h` | ArUco markers, each with its own pose; built on whichever OpenCV API is present ([ADR 2](adr/0002-aruco-across-opencv-versions.md)) |
 | `ar_scene.h` | The animated scene, drawn with the painter's algorithm, flat shading and cast shadows, using no 3D library |
+| `occlusion.h` | Hiding the scene behind real things in front of it, from monocular depth: a robust fit of the target's plane in the depth map, the network's scale from the pose, a test against the scene's own depth (which `drawMesh` writes on request) rather than the plane's, and compositing |
 
 `deskscope-calibrate` and `deskscope-ar` (in `tools/ar/`) run these on recordings; the AR replay drives the animation from the frame number, so a replay is identical every time.
 

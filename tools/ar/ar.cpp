@@ -6,16 +6,28 @@
 // Usage:
 //   deskscope-ar <video> --calib <yml> --target checkerboard|markers|painting
 //                [--reference img] --out <out.mp4> [--frames dir] [--stills N]
-//                [--width W] [--orb] [--wireframe] [--no-hud]
+//                [--width W] [--orb] [--wireframe] [--no-hud] [--from F] [--to L]
+//                [--occlusion] [--depth-model onnx] [--coreml] [--show-depth]
 //
-// --reference  the painting, for --target painting. It is laid out as it was
-//              shown: scaled to cover a canvas the shape of the checkerboard
-//              image and cropped evenly, so it shares the board's world.
-// --frames     also write N stills (default 3) to this folder, spread over
-//              the recording, each from a frame where the target was found
-// --width      scale the output video to this width (the stills keep the
-//              full size)
-// --orb        find the painting by ORB instead of SIFT features
+// --reference   the painting, for --target painting. It is laid out as it was
+//               shown: scaled to cover a canvas the shape of the checkerboard
+//               image and cropped evenly, so it shares the board's world.
+// --frames      also write N stills (default 3) to this folder, spread over
+//               the frames replayed, each from a frame where the target was
+//               found
+// --width       scale the output video to this width (the stills keep the
+//               full size)
+// --orb         find the painting by ORB instead of SIFT features
+// --from, --to  replay only frames F to L, counted from 0; the animation
+//               keeps the recording's clock, so a clip matches the full replay
+// --occlusion   hide the scene behind real things in front of it, using
+//               monocular depth (needs ONNX Runtime and the depth network)
+// --depth-model the depth network; default
+//               models/depth_anything_v2_small_fp16.onnx
+// --coreml      run the depth network on Core ML; the first run converts it,
+//               which takes about half a minute, and later runs reuse that
+// --show-depth  put the depth map beside the picture, with what is in front
+//               of the scene marked; implies --occlusion
 //
 // The animation runs on the recording's own clock, frame number over its
 // frame rate, so a replay is identical every time.
@@ -29,6 +41,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -37,9 +50,11 @@
 #include <opencv2/videoio.hpp>
 
 #include "deskscope/ar_scene.h"
+#include "deskscope/depth.h"
 #include "deskscope/feature_target.h"
 #include "deskscope/geometry.h"
 #include "deskscope/markers.h"
+#include "deskscope/occlusion.h"
 #include "frame_source.h"
 
 namespace ds = deskscope;
@@ -51,20 +66,26 @@ enum class TargetKind { Checkerboard, Markers, Painting };
 
 struct Options {
   std::string video, calib, reference, out, framesDir;
+  std::string depthModel = "models/depth_anything_v2_small_fp16.onnx";
   TargetKind target = TargetKind::Checkerboard;
   bool targetGiven = false;
   int stills = 3;
   int width = 0;
+  int from = 0, to = -1;  // -1: to the end
   bool orb = false;
   bool wireframe = false;
   bool hud = true;
+  bool occlusion = false;
+  bool coreMl = false;
+  bool showDepth = false;
 };
 
 void usage() {
   std::fprintf(stderr,
                "Usage: deskscope-ar <video> --calib <yml> --target checkerboard|markers|painting\n"
                "                    [--reference img] --out <out.mp4> [--frames dir] [--stills N]\n"
-               "                    [--width W] [--orb] [--wireframe] [--no-hud]\n");
+               "                    [--width W] [--orb] [--wireframe] [--no-hud] [--from F] [--to L]\n"
+               "                    [--occlusion] [--depth-model onnx] [--coreml] [--show-depth]\n");
 }
 
 std::optional<Options> parse(int argc, char** argv) {
@@ -99,12 +120,25 @@ std::optional<Options> parse(int argc, char** argv) {
       o.stills = std::max(1, std::atoi(argv[++i]));
     } else if (a == "--width" && hasValue) {
       o.width = std::max(0, std::atoi(argv[++i]));
+    } else if (a == "--from" && hasValue) {
+      o.from = std::max(0, std::atoi(argv[++i]));
+    } else if (a == "--to" && hasValue) {
+      o.to = std::max(0, std::atoi(argv[++i]));
     } else if (a == "--orb") {
       o.orb = true;
     } else if (a == "--wireframe") {
       o.wireframe = true;
     } else if (a == "--no-hud") {
       o.hud = false;
+    } else if (a == "--occlusion") {
+      o.occlusion = true;
+    } else if (a == "--depth-model" && hasValue) {
+      o.depthModel = argv[++i];
+    } else if (a == "--coreml") {
+      o.coreMl = true;
+    } else if (a == "--show-depth") {
+      o.showDepth = true;
+      o.occlusion = true;
     } else {
       std::fprintf(stderr, "Unknown or incomplete option %s\n", a.c_str());
       return std::nullopt;
@@ -116,6 +150,10 @@ std::optional<Options> parse(int argc, char** argv) {
   }
   if (o.target == TargetKind::Painting && o.reference.empty()) {
     std::fprintf(stderr, "--target painting needs --reference <image of the painting>\n");
+    return std::nullopt;
+  }
+  if (o.to >= 0 && o.to < o.from) {
+    std::fprintf(stderr, "--to %d comes before --from %d\n", o.to, o.from);
     return std::nullopt;
   }
   return o;
@@ -165,6 +203,193 @@ std::string format(const char* fmt, double a) {
   return buf;
 }
 
+// Where Core ML keeps the converted depth network between runs: the user's
+// cache folder, so only the first run on a machine pays for the conversion.
+std::string coreMlCacheDir() {
+  if (const char* home = std::getenv("HOME")) {
+    return (fs::path(home) / "Library" / "Caches" / "deskscope" / "coreml").string();
+  }
+  return (fs::temp_directory_path() / "deskscope-coreml").string();
+}
+
+// Image points as whole pixels, for filling an outline.
+std::vector<cv::Point> toPixels(const std::vector<cv::Point2f>& points) {
+  std::vector<cv::Point> out;
+  for (const cv::Point2f& p : points) out.emplace_back(cvRound(p.x), cvRound(p.y));
+  return out;
+}
+
+// Runs of frame numbers, as "4-12, 250-335".
+std::string runs(const std::vector<int>& frames) {
+  std::string out;
+  for (std::size_t i = 0; i < frames.size();) {
+    std::size_t j = i;
+    while (j + 1 < frames.size() && frames[j + 1] == frames[j] + 1) j++;
+    if (!out.empty()) out += ", ";
+    out += std::to_string(frames[i]);
+    if (j > i) out += "-" + std::to_string(frames[j]);
+    i = j + 1;
+  }
+  return out;
+}
+
+// Depth, and hiding the scene behind what is in front of it. Owns the
+// network and the state carried from frame to frame.
+class Occluder {
+ public:
+  Occluder(const std::string& model, cv::Size frameSize, bool coreMl) {
+    ds::OnnxOptions options;
+    if (coreMl) {
+      options.provider = ds::ExecutionProvider::CoreMl;
+      options.coreMlCacheDir = coreMlCacheDir();
+      std::printf("Depth on Core ML: the first run converts the network (about half a minute), "
+                  "kept in %s\n",
+                  options.coreMlCacheDir.c_str());
+    }
+    const auto start = std::chrono::steady_clock::now();
+    depth_ = std::make_unique<ds::DepthEstimator>(model, ds::depthInputSize(frameSize), options);
+    const cv::Size in = depth_->inputSize();
+    std::printf("Depth: %s, %dx%d input, on %s, loaded in %.1f s\n", model.c_str(), in.width,
+                in.height, ds::executionProviderName(depth_->provider()), msSince(start) / 1000.0);
+  }
+
+  // Estimates depth for the frame. Every frame goes through, found target or
+  // not, so the stabiliser's history stays continuous.
+  void estimate(const cv::Mat& frame) {
+    const auto start = std::chrono::steady_clock::now();
+    const cv::Mat raw = depth_->estimate(frame);
+    depthMs_ += msSince(start);
+    const auto step = std::chrono::steady_clock::now();
+    // The stabiliser steadies the plane and the edges of the mask, which
+    // otherwise flicker with the network's frame-to-frame noise, and follows
+    // real motion such as a hand without lag.
+    view_ = stabiliser_.process(raw);
+    stepMs_ += msSince(step);
+    frames_++;
+  }
+
+  // Composites the scene over the frame except where something real is in
+  // front of it, and returns the share of the scene hidden.
+  //
+  // layer:     the frame with the scene drawn on it
+  // outlines:  the target's outline in the image, one per marker
+  // planePose: the pose of the target's plane
+  // lift:      sceneLift of what was drawn
+  // coverage:  where the scene was drawn, CV_8UC1
+  double composite(const cv::Mat& frame, const cv::Mat& layer,
+                   const std::vector<std::vector<cv::Point>>& outlines, const ds::Pose& planePose,
+                   const ds::CameraCalibration& calibration, const cv::Mat& lift,
+                   const cv::Mat& coverage, cv::Mat& out) {
+    const auto start = std::chrono::steady_clock::now();
+    const cv::Mat& inverse = stabiliser_.smoothed();
+    targetMask_ = cv::Mat::zeros(frame.size(), CV_8U);
+    cv::fillPoly(targetMask_, outlines, cv::Scalar(255));
+    plane_ = ds::fitPlaneDepth(inverse, targetMask_,
+                               ds::planeInverseDepth(frame.size(), planePose, calibration));
+    // The scale wobbles from frame to frame with the network's own, and
+    // cannot be measured at all while the target faces the camera squarely.
+    // A running average of the measured values covers both.
+    measured_ = plane_.scale > 0.0;
+    if (measured_) {
+      scale_ = scale_ > 0.0 ? 0.8 * scale_ + 0.2 * plane_.scale : plane_.scale;
+      measuredFrames_++;
+    }
+    hidden_ = ds::occlusionMask(inverse, plane_, lift, scale_);
+    out = ds::compositeOccluded(frame, layer, hidden_);
+    stepMs_ += msSince(start);
+    fitted_++;
+    inlierShare_ += plane_.inlierShare;
+
+    const int drawn = cv::countNonZero(coverage);
+    if (drawn == 0) return 0.0;
+    cv::Mat hiddenScene;
+    cv::bitwise_and(hidden_, coverage, hiddenScene);
+    return static_cast<double>(cv::countNonZero(hiddenScene)) / drawn;
+  }
+
+  // The depth map, coloured, with what is in front of the scene shaded in
+  // cyan, the target's outline in yellow and the scene's in white.
+  cv::Mat depthView(const std::vector<std::vector<cv::Point>>& outlines, const cv::Mat& coverage,
+                    bool found, double hiddenShare) const {
+    cv::Mat view;
+    cv::applyColorMap(view_, view, cv::COLORMAP_INFERNO);
+    if (found) {
+      const cv::Vec3b cyan(255, 230, 0);
+      for (int y = 0; y < view.rows; y++) {
+        const uchar* h = hidden_.ptr<uchar>(y);
+        cv::Vec3b* v = view.ptr<cv::Vec3b>(y);
+        for (int x = 0; x < view.cols; x++) {
+          if (h[x]) v[x] = 0.45 * v[x] + 0.55 * cyan;
+        }
+      }
+      std::vector<std::vector<cv::Point>> contours;
+      cv::findContours(coverage.clone(), contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+      cv::drawContours(view, contours, -1, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+      cv::polylines(view, outlines, true, cv::Scalar(0, 220, 255), 2, cv::LINE_AA);
+    }
+    drawLabel(view, "depth, nearer is brighter", cv::Point(14, 28));
+    drawLabel(view, "cyan: in front of the scene, or of the target", cv::Point(14, 52));
+    drawLabel(view, "yellow: the target, white: the scene", cv::Point(14, 76));
+    if (found) {
+      std::string fit = "plane fits " + format("%.0f%% of the target", 100.0 * plane_.inlierShare);
+      if (scale_ > 0.0) {
+        fit += ", scale " + format("%.0f", scale_) + (measured_ ? "" : " (kept)");
+      } else {
+        fit += ", scale unknown: scene taken as flat";
+      }
+      drawLabel(view, fit, cv::Point(14, view.rows - 40));
+      drawLabel(view, format("%.0f%% of the scene hidden", 100.0 * hiddenShare),
+                cv::Point(14, view.rows - 16));
+    } else {
+      drawLabel(view, "no target", cv::Point(14, view.rows - 16));
+    }
+    return view;
+  }
+
+  // Counts time spent on occlusion outside this class: the scene's lift.
+  void addTime(double ms) { stepMs_ += ms; }
+
+  void report() const {
+    if (frames_ == 0) return;
+    std::printf("Depth took %.1f ms per frame on %s; stabilising, fitting the plane, masking "
+                "and compositing %.1f ms\n",
+                depthMs_ / frames_, ds::executionProviderName(depth_->provider()),
+                stepMs_ / frames_);
+    if (fitted_ > 0) {
+      std::printf("  the target's plane fitted %.0f%% of its pixels on average; its scale was "
+                  "measured in %d of %d frames\n",
+                  100.0 * inlierShare_ / fitted_, measuredFrames_, fitted_);
+    }
+  }
+
+ private:
+  std::unique_ptr<ds::DepthEstimator> depth_;
+  ds::DepthStabiliser stabiliser_;
+  cv::Mat view_;  // the stabilised depth, 8-bit
+  cv::Mat targetMask_, hidden_;
+  ds::PlaneDepth plane_;
+  double scale_ = 0.0;
+  bool measured_ = false;
+  int frames_ = 0, fitted_ = 0, measuredFrames_ = 0;
+  double depthMs_ = 0.0, stepMs_ = 0.0, inlierShare_ = 0.0;
+};
+
+// The occluder, or nothing with the reason printed: occlusion is an extra,
+// and the replay goes on without it.
+std::unique_ptr<Occluder> makeOccluder(const Options& opt, cv::Size frameSize) {
+  if (!ds::DepthEstimator::available()) {
+    std::fprintf(stderr, "deskscope-ar: this build has no ONNX Runtime, so there is no depth; "
+                         "continuing without occlusion\n");
+    return nullptr;
+  }
+  try {
+    return std::make_unique<Occluder>(opt.depthModel, frameSize, opt.coreMl);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "deskscope-ar: no depth (%s); continuing without occlusion\n", e.what());
+    return nullptr;
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -193,6 +418,9 @@ int main(int argc, char** argv) {
     }
     std::printf("Reading %s: %d frames of %dx%d at %.2f fps\n", opt.video.c_str(), total,
                 frame.cols, frame.rows, fps);
+    const int first = opt.from;
+    const int last = opt.to >= 0 ? opt.to : std::max(total - 1, first);
+    if (first > 0 || opt.to >= 0) std::printf("  replaying frames %d to %d\n", first, last);
 
     // The target.
     const ds::BoardSpec board;
@@ -221,27 +449,36 @@ int main(int argc, char** argv) {
     }
     const ds::RenderStyle style =
         opt.wireframe ? ds::RenderStyle::Wireframe : ds::RenderStyle::Solid;
+    // The checkerboard and the painting were both shown full screen, so the
+    // whole sheet is the target's plane: the most pixels to fit it to.
+    const std::vector<cv::Point3f> sheet = ds::boardImageSheet().corners();
+
+    std::unique_ptr<Occluder> occluder =
+        opt.occlusion ? makeOccluder(opt, frame.size()) : nullptr;
+    const bool sideBySide = opt.showDepth && occluder;
 
     // Output.
     if (fs::path(opt.out).has_parent_path()) {
       fs::create_directories(fs::path(opt.out).parent_path());
     }
     if (!opt.framesDir.empty()) fs::create_directories(opt.framesDir);
-    cv::Size outSize = frame.size();
-    if (opt.width > 0 && opt.width != frame.cols) {
+    const cv::Size full(frame.cols * (sideBySide ? 2 : 1), frame.rows);
+    cv::Size outSize = full;
+    if (opt.width > 0 && opt.width != full.width) {
       // Even dimensions: H.264 encoders refuse odd ones.
-      const int h = cvRound(static_cast<double>(frame.rows) * opt.width / frame.cols);
+      const int h = cvRound(static_cast<double>(full.height) * opt.width / full.width);
       outSize = cv::Size(opt.width & ~1, h & ~1);
     }
     cv::VideoWriter writer;
     const std::string codec = openWriter(writer, opt.out, fps, outSize);
 
-    // Stills: aim for frames spread evenly through the recording, each the
+    // Stills: aim for frames spread evenly through the replay, each the
     // first frame at or after its mark in which the target was found.
     std::vector<int> stillMarks;
     if (!opt.framesDir.empty()) {
+      const int span = last - first + 1;
       for (int k = 0; k < opt.stills; k++) {
-        stillMarks.push_back(static_cast<int>((k + 0.5) * std::max(total, 1) / opt.stills));
+        stillMarks.push_back(first + static_cast<int>((k + 0.5) * span / opt.stills));
       }
     }
     std::size_t nextStill = 0;
@@ -252,12 +489,27 @@ int main(int argc, char** argv) {
     long matchedPoints = 0, ratioMatches = 0;
     double sumError = 0.0, worstError = 0.0, findMs = 0.0;
     std::vector<int> markerCounts(4, 0);
-    cv::Mat display, scaled;
+    std::vector<int> hiddenFrames;  // frames where something real hid part of the scene
+    cv::Mat layer, display, scaled, sceneDepth, pieceDepth, lift, coverage;
+    int index = -1;
     do {
-      const int index = frames++;
+      index++;
+      if (index < first) continue;
+      if (index > last) break;
+      frames++;
       const double seconds = index / fps;
-      frame.copyTo(display);
+      frame.copyTo(layer);
       FrameResult r;
+
+      // What occlusion needs: where the target is, its plane, and the
+      // scene's depth.
+      std::vector<std::vector<cv::Point>> outlines;
+      ds::Pose planePose;
+      cv::Mat* depthLayer = occluder ? &sceneDepth : nullptr;
+      if (occluder) {
+        sceneDepth = cv::Mat::zeros(frame.size(), CV_32F);
+        lift = cv::Mat::zeros(frame.size(), CV_32F);
+      }
 
       const auto start = std::chrono::steady_clock::now();
       if (opt.target == TargetKind::Checkerboard) {
@@ -268,9 +520,11 @@ int main(int argc, char** argv) {
         if (pose) {
           r.found = true;
           r.error = ds::reprojectionError(boardWorld, *corners, *pose, calibration);
-          ds::drawMesh(display, ds::buildScene(seconds), *pose, calibration, style);
-          ds::drawAxes(display, *pose, calibration, 3.0);
+          ds::drawMesh(layer, ds::buildScene(seconds), *pose, calibration, style, depthLayer);
+          ds::drawAxes(layer, *pose, calibration, 3.0);
           r.status = "checkerboard, reprojection " + format("%.2f px", r.error);
+          planePose = *pose;
+          outlines.push_back(toPixels(ds::projectPoints(sheet, *pose, calibration)));
         }
       } else if (opt.target == TargetKind::Painting) {
         const auto pose = painting->locate(frame, calibration);
@@ -285,10 +539,12 @@ int main(int argc, char** argv) {
             matchedPoints += st.inliers;
             ratioMatches += st.matches;
           }
-          ds::drawMesh(display, ds::buildScene(seconds), *pose, calibration, style);
-          ds::drawAxes(display, *pose, calibration, 3.0);
+          ds::drawMesh(layer, ds::buildScene(seconds), *pose, calibration, style, depthLayer);
+          ds::drawAxes(layer, *pose, calibration, 3.0);
           r.status = std::string("painting, ") + (st.tracked ? "tracking " : "matched ") +
                      std::to_string(st.inliers) + " points, " + format("%.2f px", r.error);
+          planePose = *pose;
+          outlines.push_back(toPixels(ds::projectPoints(sheet, *pose, calibration)));
         }
       } else {
         const std::vector<ds::MarkerDetection> markers = ds::detectMarkers(frame, calibration);
@@ -296,14 +552,35 @@ int main(int argc, char** argv) {
         if (!markers.empty()) {
           r.found = true;
           std::string ids;
+          double largest = -1.0;
           for (const ds::MarkerDetection& m : markers) {
             r.error += m.error / static_cast<double>(markers.size());
             markerCounts[static_cast<std::size_t>(m.id)]++;
             ids += (ids.empty() ? "" : " ") + std::to_string(m.id);
-            ds::drawOutline(display, m.pose, calibration, ds::markerCorners(),
+            ds::drawOutline(layer, m.pose, calibration, ds::markerCorners(),
                             cv::Scalar(0, 220, 255), 2);
-            ds::drawMesh(display, ds::buildPiece(m.id, seconds), m.pose, calibration, style);
-            ds::drawAxes(display, m.pose, calibration, 0.6);
+            pieceDepth.release();
+            ds::drawMesh(layer, ds::buildPiece(m.id, seconds), m.pose, calibration, style,
+                         occluder ? &pieceDepth : nullptr);
+            ds::drawAxes(layer, m.pose, calibration, 0.6);
+            if (occluder) {
+              // Each piece stands on its own marker, so its lift is
+              // measured from that marker's plane. All markers are taken
+              // to lie on one plane, the screen or sheet they are shown
+              // on, and the largest in view, whose pose is the most
+              // certain, stands for it.
+              const auto liftStart = std::chrono::steady_clock::now();
+              const cv::Mat drawn = pieceDepth > 0.0f;
+              ds::sceneLift(pieceDepth, m.pose, calibration).copyTo(lift, drawn);
+              pieceDepth.copyTo(sceneDepth, drawn);
+              occluder->addTime(msSince(liftStart));
+              outlines.push_back(toPixels(m.corners));
+              const double area = cv::contourArea(m.corners);
+              if (area > largest) {
+                largest = area;
+                planePose = m.pose;
+              }
+            }
           }
           r.status = "markers " + ids + ", reprojection " + format("%.2f px", r.error);
         }
@@ -314,9 +591,34 @@ int main(int argc, char** argv) {
         sumError += r.error;
         worstError = std::max(worstError, r.error);
       }
+
+      double hiddenShare = 0.0;
+      if (occluder) {
+        occluder->estimate(frame);
+        if (r.found) {
+          if (opt.target != TargetKind::Markers) {
+            const auto liftStart = std::chrono::steady_clock::now();
+            lift = ds::sceneLift(sceneDepth, planePose, calibration);
+            occluder->addTime(msSince(liftStart));
+          }
+          coverage = sceneDepth > 0.0f;
+          hiddenShare = occluder->composite(frame, layer, outlines, planePose, calibration, lift,
+                                            coverage, display);
+          // A few hundred pixels: a hand, not a ragged edge.
+          if (hiddenShare > 0.01) hiddenFrames.push_back(index);
+        } else {
+          layer.copyTo(display);
+        }
+      } else {
+        layer.copyTo(display);
+      }
       if (opt.hud) {
         drawLabel(display, r.found ? r.status : std::string(targetName(opt.target)) + ": searching",
                   cv::Point(14, display.rows - 16));
+      }
+      if (sideBySide) {
+        cv::hconcat(display, occluder->depthView(outlines, coverage, r.found, hiddenShare),
+                    display);
       }
 
       if (nextStill < stillMarks.size() && index >= stillMarks[nextStill] && r.found) {
@@ -362,6 +664,12 @@ int main(int argc, char** argv) {
     }
     std::printf("Finding the target took %.1f ms per frame on average\n",
                 findMs / std::max(frames, 1));
+    if (occluder) {
+      occluder->report();
+      std::printf("  part of the scene was hidden in %d frames%s%s\n",
+                  static_cast<int>(hiddenFrames.size()), hiddenFrames.empty() ? "" : ": ",
+                  runs(hiddenFrames).c_str());
+    }
     std::printf("Wrote %s (%s, %dx%d, %.2f fps)\n", opt.out.c_str(), codec.c_str(), outSize.width,
                 outSize.height, fps);
     for (const std::string& p : stillPaths) std::printf("Wrote %s\n", p.c_str());
