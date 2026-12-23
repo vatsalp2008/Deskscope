@@ -54,14 +54,19 @@ jobs:
       # Starting the app loads OpenCV's video I/O. On the macOS runner,
       # Homebrew's opencv@4 bottle has been built against a different FFmpeg
       # than the one installed with it and fails to load, so this smoke test
-      # runs on Linux only; the library tests above cover both.
-      - name: Start the app
+      # runs on Linux only; the library tests above cover both. The same goes
+      # for the tools that read or write video.
+      - name: Start the app and the video tools
         if: runner.os == 'Linux'
-        run: ./build/bin/deskscope --version
+        run: |
+          ./build/bin/deskscope --version
+          ./build/bin/deskscope-bench --help
+          ./build/bin/deskscope-render --help
 
-      # The tools load no video I/O, so they start on both runners.
+      # These tools load no video I/O, so they start on both runners.
       - name: Start the tools
         run: |
           ./build/bin/deskscope-crops --help
           ./build/bin/deskscope-db --help
           ./build/bin/deskscope-eval --help
+          ./build/bin/deskscope-search --help
