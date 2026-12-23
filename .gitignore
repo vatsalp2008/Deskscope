@@ -1,0 +1,21 @@
+# Build output
+build/
+compile_commands.json
+
+# Downloaded and trained models
+models/*.onnx
+models/*.part
+
+# Frames saved with the s key, and local data
+captures/
+data/
+
+# Python
+__pycache__/
+.venv/
+*.egg-info/
+
+# Editors and macOS
+.vscode/
+.idea/
+.DS_Store
