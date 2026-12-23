@@ -49,6 +49,7 @@ endif()
 
 add_subdirectory(core)
 add_subdirectory(app)
+add_subdirectory(tools/ar)
 
 if(DESKSCOPE_BUILD_TESTS)
   enable_testing()

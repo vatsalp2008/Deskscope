@@ -15,15 +15,21 @@ endif()
 include(GoogleTest)
 
 add_executable(deskscope_tests
+  test_ar_scene.cpp
+  test_feature_target.cpp
   test_features.cpp
+  test_geometry.cpp
   test_imgproc.cpp
+  test_markers.cpp
   test_recognise.cpp
   test_retrieval.cpp
   test_segment.cpp
   test_shape.cpp
   test_version.cpp
 )
-target_link_libraries(deskscope_tests PRIVATE Deskscope::core GTest::gtest_main deskscope_warnings)
+# calib3d: the geometry tests render their own views through a known camera.
+target_link_libraries(deskscope_tests PRIVATE
+  Deskscope::core opencv_calib3d GTest::gtest_main deskscope_warnings)
 # the tests check the library reports the version CMake gave it
 target_compile_definitions(deskscope_tests PRIVATE DESKSCOPE_EXPECTED_VERSION="${PROJECT_VERSION}")
 gtest_discover_tests(deskscope_tests)
