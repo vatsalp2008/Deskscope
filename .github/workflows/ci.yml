@@ -24,7 +24,7 @@ jobs:
             preset: linux
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
@@ -45,5 +45,10 @@ jobs:
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
 
-      - name: Version
+      # Starting the app loads OpenCV's video I/O. On the macOS runner,
+      # Homebrew's opencv@4 bottle has been built against a different FFmpeg
+      # than the one installed with it and fails to load, so this smoke test
+      # runs on Linux only; the library tests above cover both.
+      - name: Start the app
+        if: runner.os == 'Linux'
         run: ./build/bin/deskscope --version
