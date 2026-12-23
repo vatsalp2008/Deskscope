@@ -1,9 +1,11 @@
 // Deskscope's live app: frames from a camera, a video, an image or a folder
 // of recorded frames go through the object pipeline, and every object on the
-// desk is outlined and named, or marked unknown. Objects are learned by name
+// desk is outlined and named, or marked unknown. Objects are named by shape,
+// by an image embedding or by a CNN, switched with a key, and learned by name
 // with a key press, or automatically when held still.
 //
-// Usage: deskscope [camera index | video | image | folder] [--db <file>] [--fps <n>]
+// Usage: deskscope [camera index | video | image | folder] [--db <file>]
+//                  [--embeddings <file>] [--models <dir>] [--coreml] [--fps <n>]
 //        deskscope --version
 // The keys are listed by printKeys in session.cpp, and on h.
 
@@ -32,18 +34,22 @@ const char* const kWindow = "Deskscope";
 
 struct Args {
   std::string source = "0";
-  std::string db;
+  app::SessionOptions session;
   double fps = 10.0;  // pace of a folder replay
 };
 
 void printUsage() {
-  std::cout << "Usage: deskscope [source] [--db <file>] [--fps <n>]\n"
+  std::cout << "Usage: deskscope [source] [--db <file>] [--embeddings <file>] [--models <dir>]\n"
+               "                 [--coreml] [--fps <n>]\n"
                "       deskscope --version\n"
                "\n"
-               "source    a camera index (default 0), a video, an image, or a folder of\n"
-               "          images to replay in order\n"
-               "--db      object database to load, and to save learned objects to\n"
-               "--fps     frames a second when replaying a folder (default 10)\n";
+               "source        a camera index (default 0), a video, an image, or a folder of\n"
+               "              images to replay in order\n"
+               "--db          shape database to load, and to save learned objects to\n"
+               "--embeddings  the same for the embedding recogniser\n"
+               "--models      folder holding the networks (default models)\n"
+               "--coreml      run the networks on Core ML instead of the CPU\n"
+               "--fps         frames a second when replaying a folder (default 10)\n";
 }
 
 // Saves the frame and the annotated view as captures/deskscope_<time>.png and
@@ -77,9 +83,16 @@ int main(int argc, char** argv) {
         printUsage();
         return 0;
       }
-      if ((a == "--db" || a == "--fps") && i + 1 >= argc) throw std::invalid_argument(a + " needs a value");
+      const bool takesValue = a == "--db" || a == "--embeddings" || a == "--models" || a == "--fps";
+      if (takesValue && i + 1 >= argc) throw std::invalid_argument(a + " needs a value");
       if (a == "--db") {
-        args.db = argv[++i];
+        args.session.db = argv[++i];
+      } else if (a == "--embeddings") {
+        args.session.embeddings = argv[++i];
+      } else if (a == "--models") {
+        args.session.modelsDir = argv[++i];
+      } else if (a == "--coreml") {
+        args.session.coreMl = true;
       } else if (a == "--fps") {
         args.fps = std::stod(argv[++i]);
       } else if (a.rfind("--", 0) == 0) {
@@ -99,7 +112,7 @@ int main(int argc, char** argv) {
   std::optional<app::LiveSession> session;
   try {
     opened.emplace(app::FrameSource::open(args.source, args.fps));
-    session.emplace(args.db);
+    session.emplace(args.session);
   } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";
     return 1;

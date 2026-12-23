@@ -80,8 +80,8 @@ cv::Mat renderView(const cv::Mat& frame, const LiveSession& session, const LoopS
       break;
   }
 
-  const deskscope::ObjectPipeline& p = session.pipeline();
-  const deskscope::PipelineSettings& s = p.settings();
+  const deskscope::Recogniser& rec = session.recogniser();
+  const deskscope::ThresholdScale& scale = rec.scale();
   char buf[256];
 
   std::snprintf(buf, sizeof(buf), "%.0f fps   threshold %d   %s%s", loop.fps, r.threshold,
@@ -91,16 +91,32 @@ cv::Mat renderView(const cv::Mat& frame, const LiveSession& session, const LoopS
   std::string learning;
   if (session.autoLearn()) {
     const deskscope::AutoLearner& a = session.learner();
-    learning = a.collecting() ? "   auto-learn: hold still " + std::to_string(a.collected()) + "/" +
-                                    std::to_string(a.settings().samples)
-                              : "   auto-learn on";
+    learning = !rec.canLearn()   ? "   auto-learn waits"
+               : a.collecting() ? "   auto-learn: hold still " + std::to_string(a.collected()) + "/" +
+                                      std::to_string(a.settings().samples)
+                                : "   auto-learn on";
   }
-  const std::string classifier =
-      s.useKnn ? "vote of " + std::to_string(s.k) + " nearest" : std::string("nearest neighbour");
-  std::snprintf(buf, sizeof(buf), "%s of %s   %s   unknown above %.2f%s",
-                plural(p.database().size(), "example").c_str(),
-                plural(p.database().labels().size(), "object").c_str(), classifier.c_str(),
-                s.noveltyThreshold, learning.c_str());
+
+  // what the active recogniser knows, and how it names
+  std::string knows;
+  if (const deskscope::ObjectDB* db = rec.examples()) {
+    knows = plural(db->size(), "example") + " of " + plural(db->labels().size(), "object");
+  } else {
+    knows = plural(rec.labels().size(), "object") + ", trained";
+  }
+  std::string how;
+  if (rec.kind() == deskscope::RecogniserKind::Shape) {
+    const deskscope::ShapeSettings& s = session.pipeline().shape().settings();
+    how = "   " + (s.useKnn ? "vote of " + std::to_string(s.k) + " nearest" : std::string("nearest neighbour"));
+  }
+  char rule[64];
+  if (scale.unknownAbove) {
+    std::snprintf(rule, sizeof(rule), "unknown above %.2f %s", rec.threshold(), scale.unit);
+  } else {
+    std::snprintf(rule, sizeof(rule), "unknown below p %.2f", rec.threshold());
+  }
+  std::snprintf(buf, sizeof(buf), "[%s]  %s%s   %s%s", rec.name(), knows.c_str(), how.c_str(), rule,
+                learning.c_str());
   drawFitted(canvas, buf, cv::Point(10, frame.rows + 2 * kLineHeight), kTextScale, kWhite);
 
   const std::string message = session.message();

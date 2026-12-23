@@ -6,6 +6,7 @@ compile_commands.json
 models/*.onnx
 models/*.part
 models/*.labels.txt
+models/.coreml-cache/
 
 # Frames saved with the s key, and local data
 captures/
