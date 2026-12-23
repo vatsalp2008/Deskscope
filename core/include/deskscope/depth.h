@@ -97,12 +97,11 @@ cv::Mat normaliseDepth(const cv::Mat& inverseDepth);
 // Steadies a stream of inverse-depth maps from video, and normalises them to
 // 8 bits.
 //
-// Normalised one frame at a time, the depth of a motionless scene still
-// changes from frame to frame: by half a grey level per pixel per frame over
-// 40 still frames of recorded video, three quarters of it the whole map
-// shifting at once rather than local noise. The extremes that set the bounds
-// are single noisy pixels, and any wobble in them rescales everything else.
-// Two causes, two stages:
+// Normalised one frame at a time, depth changes from frame to frame even
+// where the scene does not, and much of the change is the whole map shifting
+// at once rather than local noise: the extremes that set the bounds are
+// single noisy pixels, and any wobble in them rescales everything else. Two
+// causes, two stages:
 //
 //   1. Smoothed bounds. The minimum and maximum used to normalise are carried
 //      across frames as exponential moving averages, so a noisy extreme, or
@@ -116,12 +115,16 @@ cv::Mat normaliseDepth(const cv::Mat& inverseDepth);
 //      weight would either leave still regions flickering or smear a moving
 //      hand across frames.
 //
-// The defaults were tuned on a handheld recording at the default input size
-// (518x294): they remove most of the frame-to-frame flicker on still frames
-// while keeping nearly all of the change where things really move. Most of
-// the gain is the second stage; smoothed bounds alone remove only a small
-// part of the flicker. motionFraction trades the two: lower keeps more
-// motion and removes less flicker, higher the reverse.
+// What the defaults do, as deskscope-bench measures it on the recorded AR
+// clips at the default input size (518x294). The clips are handheld, so no
+// stretch of them is truly still. On the stillest 20 frames, where the
+// picture itself changes by about one grey level a frame, the depth map
+// changes by 2.5 grey levels a frame normalised frame by frame, 2.0 with the
+// smoothed bounds alone, and 0.7 through the whole stabiliser: most of the
+// gain is the second stage. The cost is lag on real motion: on a typical
+// stretch of the same clip the stabilised map keeps 59% of the frame-to-frame
+// change, and on the fastest 83%. motionFraction trades the two: lower keeps
+// more motion and removes less flicker, higher the reverse.
 class DepthStabiliser {
  public:
   // boundsAlpha:    how fast the normalisation bounds follow the current
