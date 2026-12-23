@@ -56,5 +56,6 @@ jobs:
       # The tools load no video I/O, so they start on both runners.
       - name: Start the tools
         run: |
+          ./build/bin/deskscope-crops --help
           ./build/bin/deskscope-db --help
           ./build/bin/deskscope-eval --help
