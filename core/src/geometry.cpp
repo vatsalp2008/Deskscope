@@ -67,6 +67,21 @@ double cameraDepth(const cv::Matx33d& rotation, const cv::Vec3d& translation,
   return rotation(2, 0) * p.x + rotation(2, 1) * p.y + rotation(2, 2) * p.z + translation[2];
 }
 
+bool planeInverseDepthCoefficients(const cv::Matx33d& cameraMatrix, const cv::Vec3d& normal,
+                                   const cv::Vec3d& point, cv::Vec3d& coefficients) {
+  // The ray through pixel (x, y) is r = ((x - cx) / fx, (y - cy) / fy, 1),
+  // and meets the plane n . X = n . p at X = r (n . p) / (n . r), whose depth
+  // is the third coordinate. So 1/Z = (n . r) / (n . p), affine in x and y.
+  const double np = normal.dot(point);
+  if (std::fabs(np) < 1e-12) return false;
+  const double fx = cameraMatrix(0, 0), fy = cameraMatrix(1, 1);
+  const double cx = cameraMatrix(0, 2), cy = cameraMatrix(1, 2);
+  coefficients = cv::Vec3d(normal[0] / fx, normal[1] / fy,
+                           normal[2] - normal[0] * cx / fx - normal[1] * cy / fy) /
+                 np;
+  return true;
+}
+
 }  // namespace detail
 
 CameraCalibration loadCalibration(const std::string& path) {

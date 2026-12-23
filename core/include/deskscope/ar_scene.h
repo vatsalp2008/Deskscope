@@ -88,9 +88,21 @@ enum class RenderStyle { Solid, Wireframe };
 
 // Draws the mesh into img as the camera sees it from pose.
 //
-// img: 8UC3, drawn on in place. Faces with a corner behind the camera are
-//      skipped rather than drawn wrapped round.
+// img:          8UC3, drawn on in place. Faces with a corner behind the
+//               camera are skipped rather than drawn wrapped round.
+// inverseDepth: optional. When given, the scene's depth is drawn into it as
+//               well, in the same order, so each pixel ends up holding 1/Z
+//               of the surface visible there (Z in world units along the
+//               camera's axis): what occlusion compares with the real scene.
+//               Inverse depth because it is what the depth network returns,
+//               and because 0 then means nothing drawn. It must be CV_32FC1
+//               the size of img, or empty, when it is allocated and zeroed;
+//               pixels nothing is drawn on keep their value. Shadows are not
+//               written: they lie on the target. Each face's outline is
+//               filled as well as its inside, so the layer also covers the
+//               anti-aliased rim the picture has around every face.
 void drawMesh(cv::Mat& img, const Mesh& mesh, const Pose& pose,
-              const CameraCalibration& calibration, RenderStyle style = RenderStyle::Solid);
+              const CameraCalibration& calibration, RenderStyle style = RenderStyle::Solid,
+              cv::Mat* inverseDepth = nullptr);
 
 }  // namespace deskscope

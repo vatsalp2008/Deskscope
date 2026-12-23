@@ -20,4 +20,14 @@ void requireCalibration(const CameraCalibration& calibration, const char* where)
 double cameraDepth(const cv::Matx33d& rotation, const cv::Vec3d& translation,
                    const cv::Point3d& p);
 
+// The inverse depth 1/Z of a plane at each pixel, which for a pinhole camera
+// is an affine function of the pixel position: 1/Z = a x + b y + c, returned
+// as (a, b, c). The plane passes through `point` with normal `normal`, both
+// in camera coordinates. Lens distortion is ignored: depth changes slowly
+// across a plane, so the few pixels distortion moves it by barely change the
+// value. Returns false if the plane passes through the camera, where it is
+// seen edge on.
+bool planeInverseDepthCoefficients(const cv::Matx33d& cameraMatrix, const cv::Vec3d& normal,
+                                   const cv::Vec3d& point, cv::Vec3d& coefficients);
+
 }  // namespace deskscope::detail
