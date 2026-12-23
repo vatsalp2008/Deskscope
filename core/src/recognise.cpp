@@ -92,6 +92,16 @@ void ObjectDB::add(const std::string& label, const std::vector<float>& features)
   recomputeDeviations();
 }
 
+ObjectEntry ObjectDB::removeLast() {
+  if (entries_.empty()) {
+    throw std::logic_error("deskscope::ObjectDB::removeLast: the database is empty");
+  }
+  ObjectEntry last = std::move(entries_.back());
+  entries_.pop_back();
+  recomputeDeviations();
+  return last;
+}
+
 ObjectDB ObjectDB::load(const std::string& path) {
   std::ifstream in(path);
   if (!in.is_open()) {

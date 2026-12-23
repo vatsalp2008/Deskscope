@@ -86,6 +86,11 @@ class ObjectDB {
   // differs from the examples already stored.
   void add(const std::string& label, const std::vector<float>& features);
 
+  // Removes the example added last and returns it: the undo for a bad
+  // capture, which is far more common than wanting to remove an arbitrary
+  // one. Throws std::logic_error on an empty database.
+  ObjectEntry removeLast();
+
   const std::vector<ObjectEntry>& entries() const { return entries_; }
   std::size_t size() const { return entries_.size(); }
   bool empty() const { return entries_.empty(); }

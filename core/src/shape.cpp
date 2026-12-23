@@ -183,11 +183,13 @@ void drawRegionFeatures(cv::Mat& img, const RegionFeatures& features, const cv::
     cv::line(img, features.corners[i], features.corners[(i + 1) % 4], colour, 2, cv::LINE_AA);
   }
 
+  // end to end along the box: the centroid is not midway on an asymmetric
+  // object, so half the length either side of it would overshoot one end
   const double ct = std::cos(features.theta), st = std::sin(features.theta);
-  const double h = features.lengthAlong * 0.5;
   const cv::Point2d c = features.centroid;
-  cv::line(img, cv::Point2d(c.x - h * ct, c.y - h * st), cv::Point2d(c.x + h * ct, c.y + h * st),
-           colour, 2, cv::LINE_AA);
+  cv::line(img, cv::Point2d(c.x + features.minAlong * ct, c.y + features.minAlong * st),
+           cv::Point2d(c.x + features.maxAlong * ct, c.y + features.maxAlong * st), colour, 2,
+           cv::LINE_AA);
 
   cv::circle(img, cv::Point(static_cast<int>(c.x), static_cast<int>(c.y)), 4, colour, -1,
              cv::LINE_AA);

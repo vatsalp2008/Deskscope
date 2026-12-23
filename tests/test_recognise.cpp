@@ -230,3 +230,25 @@ TEST(ObjectDB, LoadRejectsMissingAndMalformedFiles) {
   noFeatures.write("mug\n");
   EXPECT_THROW(ds::ObjectDB::load(noFeatures.path.string()), std::runtime_error);
 }
+
+TEST(ObjectDB, RemoveLastUndoesTheLatestExample) {
+  ds::ObjectDB db;
+  db.add("a", {1, 5});
+  db.add("b", {3, 7});
+  db.add("c", {9, 9});
+
+  const ds::ObjectEntry removed = db.removeLast();
+  EXPECT_EQ(removed.label, "c");
+  EXPECT_EQ(removed.features, (std::vector<float>{9, 9}));
+  ASSERT_EQ(db.size(), 2u);
+  EXPECT_EQ(db.labels(), (std::vector<std::string>{"a", "b"}));
+  // the deviations follow what is left
+  EXPECT_FLOAT_EQ(db.deviations()[0], 1.0f);
+  EXPECT_FLOAT_EQ(db.deviations()[1], 1.0f);
+
+  db.removeLast();
+  db.removeLast();
+  EXPECT_TRUE(db.empty());
+  EXPECT_EQ(db.dimension(), 0u);
+  EXPECT_THROW(db.removeLast(), std::logic_error);
+}
