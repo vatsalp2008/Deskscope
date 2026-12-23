@@ -25,6 +25,7 @@ add_executable(deskscope_tests
   test_geometry.cpp
   test_imgproc.cpp
   test_markers.cpp
+  test_occlusion.cpp
   test_onnx_model.cpp
   test_pipeline.cpp
   test_recognise.cpp

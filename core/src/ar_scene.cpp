@@ -210,6 +210,40 @@ bool toFixed(const cv::Point2d& p, cv::Point& q) {
   return true;
 }
 
+// Fills a polygon of the depth layer with the inverse depth of the plane it
+// lies on, pixel by pixel. pts are fixed-point corners, as drawn; abc is the
+// plane's 1/Z = a x + b y + c. The polygon's outline is filled too, two
+// pixels wide, so the layer covers the anti-aliased rim the colour drawing
+// leaves around every face.
+void fillInverseDepth(cv::Mat& layer, const std::vector<cv::Point>& pts, const cv::Vec3d& abc) {
+  constexpr double kOne = 1 << kShift;
+  std::vector<cv::Point> whole;
+  whole.reserve(pts.size());
+  for (const cv::Point& p : pts) whole.emplace_back(cvFloor(p.x / kOne), cvFloor(p.y / kOne));
+  const cv::Rect box = (cv::boundingRect(whole) + cv::Size(5, 5) - cv::Point(2, 2)) &
+                       cv::Rect(0, 0, layer.cols, layer.rows);
+  if (box.area() <= 0) return;
+
+  std::vector<cv::Point> local;
+  local.reserve(pts.size());
+  for (const cv::Point& p : pts) {
+    local.emplace_back(p.x - (box.x << kShift), p.y - (box.y << kShift));
+  }
+  const std::vector<std::vector<cv::Point>> poly{local};
+  cv::Mat inside = cv::Mat::zeros(box.size(), CV_8U);
+  cv::fillPoly(inside, poly, cv::Scalar(255), cv::LINE_8, kShift);
+  cv::polylines(inside, poly, true, cv::Scalar(255), 2, cv::LINE_8, kShift);
+
+  for (int y = 0; y < box.height; y++) {
+    const uchar* in = inside.ptr<uchar>(y);
+    float* out = layer.ptr<float>(box.y + y) + box.x;
+    const double row = abc[1] * (box.y + y) + abc[2];
+    for (int x = 0; x < box.width; x++) {
+      if (in[x]) out[x] = static_cast<float>(std::max(0.0, abc[0] * (box.x + x) + row));
+    }
+  }
+}
+
 // Newell's method: a polygon's normal, robust when corners repeat (a pointed
 // roof's triangles share the apex).
 cv::Vec3d faceNormal(const Mesh& m, const MeshFace& f) {
@@ -382,14 +416,32 @@ Mesh buildPiece(int piece, double seconds) {
 // ---------------------------------------------------------------------------
 
 void drawMesh(cv::Mat& img, const Mesh& mesh, const Pose& pose,
-              const CameraCalibration& calibration, RenderStyle style) {
+              const CameraCalibration& calibration, RenderStyle style, cv::Mat* inverseDepth) {
   detail::requireType(img, CV_8UC3, "drawMesh");
   detail::requireCalibration(calibration, "drawMesh");
+  if (inverseDepth) {
+    if (inverseDepth->empty()) *inverseDepth = cv::Mat::zeros(img.size(), CV_32FC1);
+    detail::require(inverseDepth->type() == CV_32FC1 && inverseDepth->size() == img.size(),
+                    "drawMesh", "inverseDepth must be empty or CV_32FC1 the size of the image");
+  }
   if (mesh.vertices.empty()) return;
 
   cv::Matx33d r;
   cv::Rodrigues(pose.rvec, r);
   const cv::Vec3d eye = cameraPosition(pose);
+  const cv::Vec3d t(pose.tvec);
+
+  // 1/Z of a point, for lines in the depth layer, which take one value along
+  // their length: they are short and thin.
+  auto inverseDepthAt = [&](const cv::Vec3d& p) {
+    const double z = detail::cameraDepth(r, t, cv::Point3d(p));
+    return z > 0.0 ? 1.0 / z : 0.0;
+  };
+  // A face's plane in camera coordinates, as 1/Z = a x + b y + c.
+  auto facePlane = [&](const MeshFace& f, const cv::Vec3d& worldNormal, cv::Vec3d& abc) {
+    return detail::planeInverseDepthCoefficients(calibration.cameraMatrix, r * worldNormal,
+                                                 r * mesh.vertices[f.v[0]] + t, abc);
+  };
 
   std::vector<cv::Point2d> px;
   cv::projectPoints(mesh.vertices, pose.rvec, pose.tvec, calibration.cameraMatrix,
@@ -411,17 +463,29 @@ void drawMesh(cv::Mat& img, const Mesh& mesh, const Pose& pose,
     return true;
   };
 
+  // A line in the depth layer, a pixel wider than its anti-aliased drawing.
+  auto lineDepth = [&](cv::Point a, cv::Point b, const cv::Vec3d& at, int thickness) {
+    if (!inverseDepth) return;
+    cv::line(*inverseDepth, a, b, cv::Scalar(inverseDepthAt(at)), thickness + 1, cv::LINE_8,
+             kShift);
+  };
+
   std::vector<cv::Point> pts;
   if (style == RenderStyle::Wireframe) {
     for (const MeshFace& f : mesh.faces) {
       if (polygon(f.v, pts)) {
-        cv::polylines(img, std::vector<std::vector<cv::Point>>{pts}, true, f.colour, 1,
-                      cv::LINE_AA, kShift);
+        const std::vector<std::vector<cv::Point>> poly{pts};
+        cv::polylines(img, poly, true, f.colour, 1, cv::LINE_AA, kShift);
+        if (inverseDepth) {
+          cv::polylines(*inverseDepth, poly, true,
+                        cv::Scalar(inverseDepthAt(faceCentre(mesh, f))), 2, cv::LINE_8, kShift);
+        }
       }
     }
     for (const MeshSegment& s : mesh.segments) {
       if (polygon({s.a, s.b}, pts)) {
         cv::line(img, pts[0], pts[1], s.colour, s.thickness, cv::LINE_AA, kShift);
+        lineDepth(pts[0], pts[1], 0.5 * (mesh.vertices[s.a] + mesh.vertices[s.b]), s.thickness);
       }
     }
     return;
@@ -478,10 +542,15 @@ void drawMesh(cv::Mat& img, const Mesh& mesh, const Pose& pose,
       const std::vector<std::vector<cv::Point>> poly{pts};
       cv::fillPoly(img, poly, fill, cv::LINE_AA, kShift);
       cv::polylines(img, poly, true, edge, 1, cv::LINE_AA, kShift);
+      cv::Vec3d abc;
+      if (inverseDepth && facePlane(f, normal[it.face], abc)) {
+        fillInverseDepth(*inverseDepth, pts, abc);
+      }
     } else {
       const MeshSegment& s = mesh.segments[it.segment];
       if (polygon({s.a, s.b}, pts)) {
         cv::line(img, pts[0], pts[1], s.colour, s.thickness, cv::LINE_AA, kShift);
+        lineDepth(pts[0], pts[1], 0.5 * (mesh.vertices[s.a] + mesh.vertices[s.b]), s.thickness);
       }
     }
   }

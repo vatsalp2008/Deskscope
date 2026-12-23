@@ -121,6 +121,52 @@ TEST(Scene, NothingFromBehindTheCamera) {
   EXPECT_EQ(changedPixels(img, blank), 0);
 }
 
+TEST(Scene, DrawsTheSameWithItsDepth) {
+  const ds::CameraCalibration cam = synthetic::testCamera();
+  const cv::Mat blank(480, 640, CV_8UC3, cv::Scalar(200, 200, 200));
+  for (const ds::RenderStyle style : {ds::RenderStyle::Solid, ds::RenderStyle::Wireframe}) {
+    cv::Mat plain = blank.clone(), withDepth = blank.clone(), depth;
+    ds::drawMesh(plain, ds::buildScene(1.0), deskView(), cam, style);
+    ds::drawMesh(withDepth, ds::buildScene(1.0), deskView(), cam, style, &depth);
+    EXPECT_EQ(changedPixels(plain, withDepth), 0);
+    ASSERT_EQ(depth.type(), CV_32FC1);
+    EXPECT_GT(cv::countNonZero(depth), 1000);
+  }
+}
+
+TEST(Scene, WritesTheDepthOfWhatItDraws) {
+  // A flat square floating 2 units above the board, seen from above.
+  const ds::CameraCalibration cam = synthetic::testCamera(false);
+  const ds::Pose pose = synthetic::lookAt({0, 0, 0}, 12, 30, 10);
+  ds::Mesh square;
+  square.face({{-1, -1, 2}, {1, -1, 2}, {1, 1, 2}, {-1, 1, 2}}, cv::Scalar(0, 0, 255));
+
+  cv::Mat img(480, 640, CV_8UC3, cv::Scalar(200, 200, 200)), depth;
+  ds::drawMesh(img, square, pose, cam, ds::RenderStyle::Solid, &depth);
+
+  // Where its points land, the layer holds their 1/Z.
+  cv::Matx33d r;
+  cv::Rodrigues(pose.rvec, r);
+  const std::vector<cv::Point3f> on{{0, 0, 2}, {0.6f, -0.5f, 2}, {-0.7f, 0.4f, 2}};
+  const std::vector<cv::Point2f> px = ds::projectPoints(on, pose, cam);
+  for (std::size_t i = 0; i < on.size(); i++) {
+    const cv::Vec3d c = r * cv::Vec3d(on[i].x, on[i].y, on[i].z) + pose.tvec;
+    EXPECT_NEAR(depth.at<float>(cvRound(px[i].y), cvRound(px[i].x)), 1.0 / c[2], 2e-3 / c[2]);
+  }
+  // Nothing elsewhere.
+  EXPECT_EQ(depth.at<float>(5, 5), 0.0f);
+  EXPECT_EQ(depth.at<float>(470, 630), 0.0f);
+
+  // An empty layer of the wrong kind is refused, a filled one is drawn over.
+  cv::Mat wrong(480, 640, CV_8UC1, cv::Scalar(0));
+  EXPECT_THROW(ds::drawMesh(img, square, pose, cam, ds::RenderStyle::Solid, &wrong),
+               std::invalid_argument);
+  cv::Mat earlier(480, 640, CV_32FC1, cv::Scalar(0.5));
+  ds::drawMesh(img, square, pose, cam, ds::RenderStyle::Solid, &earlier);
+  EXPECT_EQ(earlier.at<float>(5, 5), 0.5f);
+  EXPECT_LT(earlier.at<float>(cvRound(px[0].y), cvRound(px[0].x)), 0.5f);
+}
+
 TEST(Scene, NeedsAColourImage) {
   cv::Mat grey(480, 640, CV_8UC1, cv::Scalar(0));
   EXPECT_THROW(ds::drawMesh(grey, ds::buildScene(0.0), deskView(), synthetic::testCamera()),

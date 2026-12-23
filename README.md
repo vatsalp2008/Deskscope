@@ -97,9 +97,10 @@ Calibrate a camera from views of a 9x6 checkerboard, then replay a recording wit
 ./build/bin/deskscope-ar clip.mp4 --calib camera.yml --target checkerboard --out ar.mp4
 ./build/bin/deskscope-ar clip.mp4 --calib camera.yml --target painting --reference painting.jpg --out ar.mp4
 ./build/bin/deskscope-ar clip.mp4 --calib camera.yml --target markers --out ar.mp4 --frames stills/
+./build/bin/deskscope-ar clip.mp4 --calib camera.yml --target painting --reference painting.jpg --out ar.mp4 --occlusion --coreml
 ```
 
-`deskscope-calibrate` prints the camera matrix, distortion, field of view and reprojection error. `deskscope-ar` writes the video at the recording's own frame rate (`--width W` to scale it, `--frames dir` for stills) and prints how often the target was found and the reprojection error of its points. A painting, shown full screen where the checkerboard was, is found by SIFT features (`--orb` for ORB) and followed by optical flow between detections; markers are ArUco 4x4 ids 0 to 3, each carrying its own piece of the scene.
+`deskscope-calibrate` prints the camera matrix, distortion, field of view and reprojection error. `deskscope-ar` writes the video at the recording's own frame rate (`--width W` to scale it, `--frames dir` for stills, `--from F --to L` for part of a recording) and prints how often the target was found and the reprojection error of its points. A painting, shown full screen where the checkerboard was, is found by SIFT features (`--orb` for ORB) and followed by optical flow between detections; markers are ArUco 4x4 ids 0 to 3, each carrying its own piece of the scene. `--occlusion` hides the scene behind real things in front of it, such as a hand, using the depth network (`--depth-model` if it is not in `models/`, `--coreml` to run it on Core ML); `--show-depth` puts the depth map beside the picture, with what is in front of the scene marked. Without ONNX Runtime or the network, it says so and replays without occlusion.
 
 ## Layout
 
