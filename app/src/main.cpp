@@ -1,147 +1,174 @@
-// Deskscope's live app. For now it shows a camera, a video or an image with a
-// frame-rate readout; the vision pipeline plugs in between reading a frame
-// and drawing it.
+// Deskscope's live app: frames from a camera, a video, an image or a folder
+// of recorded frames go through the object pipeline, and every object on the
+// desk is outlined and named, or marked unknown. Objects are learned by name
+// with a key press, or automatically when held still.
 //
-// Usage: deskscope [camera index | video file | image file]
+// Usage: deskscope [camera index | video | image | folder] [--db <file>] [--fps <n>]
 //        deskscope --version
-// Keys:  q or Esc quit, space pause, s save the current frame to captures/
+// The keys are listed by printKeys in session.cpp, and on h.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
 
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
-#include <opencv2/videoio.hpp>
 
+#include "deskscope/segment.h"
 #include "deskscope/version.h"
+#include "display.h"
+#include "session.h"
+#include "source.h"
 
 namespace {
 
-const char* kWindow = "Deskscope";
+const char* const kWindow = "Deskscope";
 
-// Where frames come from: a camera or video file, or one still image that is
-// shown on every pass.
-struct Source {
-  cv::VideoCapture capture;
-  cv::Mat still;
-  std::string description;
-
-  bool read(cv::Mat& frame) {
-    if (!still.empty()) {
-      frame = still.clone();
-      return true;
-    }
-    return capture.read(frame) && !frame.empty();
-  }
+struct Args {
+  std::string source = "0";
+  std::string db;
+  double fps = 10.0;  // pace of a folder replay
 };
 
-bool isNumber(const std::string& s) {
-  return !s.empty() && s.find_first_not_of("0123456789") == std::string::npos;
+void printUsage() {
+  std::cout << "Usage: deskscope [source] [--db <file>] [--fps <n>]\n"
+               "       deskscope --version\n"
+               "\n"
+               "source    a camera index (default 0), a video, an image, or a folder of\n"
+               "          images to replay in order\n"
+               "--db      object database to load, and to save learned objects to\n"
+               "--fps     frames a second when replaying a folder (default 10)\n";
 }
 
-// Opens the argument as a camera index, an image or a video, in that order.
-bool openSource(const std::string& arg, Source& source) {
-  if (isNumber(arg)) {
-    source.capture.open(std::stoi(arg));
-    source.description = "camera " + arg;
-    return source.capture.isOpened();
-  }
-  source.still = cv::imread(arg, cv::IMREAD_COLOR);
-  if (!source.still.empty()) {
-    source.description = "image " + arg;
-    return true;
-  }
-  source.capture.open(arg);
-  source.description = "video " + arg;
-  return source.capture.isOpened();
-}
-
-// Writes the frame to captures/deskscope_<date>_<time>.png and returns the path.
-std::string saveFrame(const cv::Mat& frame) {
+// Saves the frame and the annotated view as captures/deskscope_<time>.png and
+// ..._view.png, numbering the name if a capture from the same second exists.
+std::string saveCapture(const cv::Mat& frame, const cv::Mat& view) {
   std::filesystem::create_directories("captures");
-  std::time_t now = std::time(nullptr);
+  const std::time_t now = std::time(nullptr);
   char stamp[32];
   std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", std::localtime(&now));
-  std::string path = std::string("captures/deskscope_") + stamp + ".png";
-  cv::imwrite(path, frame);
-  return path;
-}
-
-// Draws a line of white text with a dark outline, readable on any background.
-void drawLabel(cv::Mat& image, const std::string& text, cv::Point origin) {
-  cv::putText(image, text, origin, cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(0, 0, 0), 4, cv::LINE_AA);
-  cv::putText(image, text, origin, cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
-}
-
-void printUsage() {
-  std::cout << "Usage: deskscope [camera index | video file | image file]\n"
-               "       deskscope --version\n"
-               "Keys:  q or Esc quit, space pause, s save the current frame to captures/\n";
+  std::string base = std::string("captures/deskscope_") + stamp;
+  for (int i = 2; std::filesystem::exists(base + ".png"); i++) {
+    base = std::string("captures/deskscope_") + stamp + "-" + std::to_string(i);
+  }
+  cv::imwrite(base + ".png", frame);
+  cv::imwrite(base + "_view.png", view);
+  return base + ".png";
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string arg = argc > 1 ? argv[1] : "0";
-  if (arg == "--version") {
-    std::cout << deskscope::buildSummary() << "\n";
-    return 0;
-  }
-  if (arg == "--help" || arg == "-h") {
-    printUsage();
-    return 0;
-  }
-
-  Source source;
-  if (!openSource(arg, source)) {
-    std::cerr << "Could not open " << arg << " as a camera, image or video.\n";
+  Args args;
+  try {
+    for (int i = 1; i < argc; i++) {
+      const std::string a = argv[i];
+      if (a == "--version") {
+        std::cout << deskscope::buildSummary() << "\n";
+        return 0;
+      }
+      if (a == "--help" || a == "-h") {
+        printUsage();
+        return 0;
+      }
+      if ((a == "--db" || a == "--fps") && i + 1 >= argc) throw std::invalid_argument(a + " needs a value");
+      if (a == "--db") {
+        args.db = argv[++i];
+      } else if (a == "--fps") {
+        args.fps = std::stod(argv[++i]);
+      } else if (a.rfind("--", 0) == 0) {
+        throw std::invalid_argument("unknown option " + a);
+      } else {
+        args.source = a;
+      }
+    }
+  } catch (const std::exception& e) {
+    std::cerr << e.what() << "\n";
     printUsage();
     return 1;
   }
-  std::cout << deskscope::buildSummary() << "\nShowing " << source.description << "\n";
+
+  std::cout << deskscope::buildSummary() << "\n";
+  std::optional<app::FrameSource> opened;
+  std::optional<app::LiveSession> session;
+  try {
+    opened.emplace(app::FrameSource::open(args.source, args.fps));
+    session.emplace(args.db);
+  } catch (const std::exception& e) {
+    std::cerr << e.what() << "\n";
+    return 1;
+  }
+  app::FrameSource& source = *opened;
+  std::cout << "Showing " << source.description() << "\n";
+  app::printKeys();
 
   cv::namedWindow(kWindow, cv::WINDOW_AUTOSIZE);
-  cv::Mat frame;
-  bool paused = false;
-  double fps = 0.0;
-  auto last = std::chrono::steady_clock::now();
+  deskscope::RegionPalette palette;
+  app::LoopStatus status;
+  status.source = source.description();
+
+  cv::Mat frame, view;
+  bool redo = true;  // process the frame again: a key changed something
+  auto lastFrame = std::chrono::steady_clock::now();
 
   while (true) {
-    if (!paused || frame.empty()) {
+    const auto loopStart = std::chrono::steady_clock::now();
+    bool fresh = false;
+    if (!status.paused || frame.empty()) {
       if (!source.read(frame)) {
-        std::cout << "End of " << source.description << "\n";
+        std::cout << "End of " << source.description() << "\n";
         break;
       }
+      fresh = true;
+      const double seconds = std::chrono::duration<double>(loopStart - lastFrame).count();
+      lastFrame = loopStart;
+      if (seconds > 0) status.fps = status.fps == 0.0 ? 1.0 / seconds : 0.9 * status.fps + 0.1 / seconds;
     }
 
-    auto now = std::chrono::steady_clock::now();
-    double seconds = std::chrono::duration<double>(now - last).count();
-    last = now;
-    if (seconds > 0) {
-      fps = fps == 0.0 ? 1.0 / seconds : 0.9 * fps + 0.1 / seconds;
-    }
-
-    cv::Mat shown = frame.clone();
-    char status[64];
-    std::snprintf(status, sizeof(status), "%.0f fps%s", fps, paused ? "  paused" : "");
-    drawLabel(shown, status, cv::Point(10, 25));
-    cv::imshow(kWindow, shown);
-
-    int key = cv::waitKey(1) & 0xFF;
-    if (key == 'q' || key == 27) {
+    try {
+      if (fresh || redo) session->process(frame, fresh);
+    } catch (const std::exception& e) {
+      // a frame the pipeline cannot take, such as a database of other features
+      std::cerr << e.what() << "\n";
       break;
     }
-    if (key == ' ') {
-      paused = !paused;
+    redo = false;
+    view = app::renderView(frame, *session, status, palette);
+    cv::imshow(kWindow, view);
+
+    // A replay keeps its recorded pace; a camera sets its own; a paused or
+    // still frame need not be redrawn more than about 30 times a second.
+    int wait = 1;
+    if (status.paused || source.isStill()) {
+      wait = 30;
+    } else if (source.frameInterval() > 0) {
+      const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - loopStart)
+                             .count();
+      wait = std::max(1, source.frameInterval() - static_cast<int>(spent));
     }
-    if (key == 's') {
-      std::cout << "Saved " << saveFrame(frame) << "\n";
+
+    const int key = cv::waitKey(wait);
+    if (key < 0) continue;
+    const int k = key & 0xFF;
+    if (k == 'q' || k == 27) break;
+    if (k == ' ') {
+      status.paused = !status.paused;
+    } else if (k == 's') {
+      std::cout << "Saved " << saveCapture(frame, view) << "\n";
+    } else if (k == 'h') {
+      app::printKeys();
+    } else {
+      redo = session->handleKey(k);
     }
   }
+
+  session->finish();
   return 0;
 }
