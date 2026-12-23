@@ -8,7 +8,8 @@ flowchart LR
   SRC --> SEG[Segment<br/>threshold, morphology, regions]
   DEP[Depth<br/>monocular network + stabiliser] --> SEG
   SEG --> FEAT[Features<br/>shape moments, colour, texture]
-  FEAT --> REC[Recognise<br/>kNN, embedding, CNN]
+  FEAT --> REC[Recognise<br/>shape kNN, embedding, CNN]
+  FEAT --> CROP[Upright crop<br/>for the networks] --> REC
   REC --> DB[(Object database<br/>learns new objects)]
   REC --> AR[AR overlay<br/>labels, 3D objects]
   CAL --> AR
@@ -20,23 +21,37 @@ flowchart LR
 
 | Module | Responsibility | Status |
 |---|---|---|
-| `core/` | The vision library: no windows, no camera, no clock, so every stage runs on recorded frames in tests and benchmarks | classical modules, the frame pipeline, geometry and network runners done |
+| `core/` | The vision library: no windows, no camera, no clock, so every stage runs on recorded frames in tests and benchmarks | classical modules, the frame pipeline, the three recognisers, geometry and network runners done |
 | `core` · imgproc | Filters written on raw pixels: blur, gradients, quantisation, cartoon, colour and depth effects | done, tested against OpenCV |
 | `core` · segment | Thresholding, morphology, connected regions | done, tested against OpenCV |
 | `core` · shape | Moments, the oriented bounding box, invariant shape features | done, tested against OpenCV |
 | `core` · features | Colour histograms, texture descriptors | done |
-| `core` · recognise | Scaled-Euclidean kNN, embedding nearest neighbour, the trained CNN; unknown-object rejection | kNN and unknown-object rejection done; embedding and CNN recognisers to wire up |
+| `core` · recognise | The object database: scaled-Euclidean kNN and novelty for unknown objects; cosine nearest neighbour for embeddings | done |
+| `core` · crop | Each object cut out upright for the networks: the moment axis levelled, a margin, padded square with the desk's own edge | done, tested on synthetic shapes |
+| `core` · recogniser | One interface over three recognisers, each with its own unknown-object threshold: shape (the database above), embedding (ResNet18, cosine nearest neighbour) and CNN (ResNet18 fine-tuned on the objects). Shape and embedding learn at run time | done; the networks tested against synthetic shapes |
 | `core` · retrieval | Ranking a gallery by feature distance | done |
-| `core` · pipeline | One frame through every stage to a list of detections, each named or marked unknown; learning objects by name and automatically | done |
+| `core` · pipeline | One frame through every stage to a list of detections, each named by the active recogniser or marked unknown; learning objects by name and automatically | done |
 | `core` · overlay | Drawing detections: oriented boxes, names, the unknown and cut-off marks | done |
 | `core` · dataset | Image folders: replay order, labels from file and folder names | done |
 | `core` · geometry | Camera calibration; the pose of a checkerboard, a painting (SIFT or ORB, with optical-flow tracking) or ArUco markers; drawing axes, boxes and an animated, shaded 3D scene with shadows | done, tested on synthetic views through a known camera |
 | `core` · depth | Monocular depth through ONNX Runtime, with temporal stabilisation | done ([ADR 3](adr/0003-depth-input-and-provider.md)) |
 | `core` · onnx_model | Image preprocessing shared with the Python side, and a runner for the embedding and the CNN | done, outputs match PyTorch |
-| `app/` | The live program: source, pipeline, overlay, controls | live recognition from a camera, video, image or replayed folder, with learning; deep stages planned |
-| `tools/` | Command-line programs: build and evaluate the object database, calibrate, replay AR, benchmark | `deskscope-db`, `deskscope-eval`, `deskscope-calibrate` and `deskscope-ar` done; benchmark planned |
-| `training/` | Python: export the image embedding, train the object CNN in PyTorch, export both to ONNX | done; awaits object crops from the pipeline |
-| `tests/` | GoogleTest: each hand-written stage against OpenCV, geometry round trips, replayed sessions | stages and the pipeline on synthetic frames; geometry and replayed sessions planned |
+| `app/` | The live program: source, pipeline, overlay, controls | live recognition from a camera, video, image or replayed folder by shape, embedding or CNN, with learning; depth and effects planned |
+| `tools/` | Command-line programs: crop objects, build the object databases, evaluate and compare the recognisers, calibrate, replay AR, benchmark | `deskscope-crops`, `deskscope-db`, `deskscope-eval` (one recogniser, or all three compared), `deskscope-calibrate` and `deskscope-ar` done; benchmark planned |
+| `training/` | Python: export the image embedding, train the object CNN in PyTorch, export both to ONNX | done; the CNN trains on crops from `deskscope-crops` |
+| `tests/` | GoogleTest: each hand-written stage against OpenCV, geometry round trips, replayed sessions | stages, crops, the recognisers and the pipeline on synthetic frames; geometry and replayed sessions planned |
+
+## Recognition
+
+Every detection can be named three ways, behind one interface (`recogniser.h`), so the pipeline names objects with whichever is active and the evaluation scores all three on the same regions.
+
+| Recogniser | Looks at | Learns | Unknown when |
+|---|---|---|---|
+| shape | the four invariant shape features, nearest neighbour under scaled Euclidean distance | at run time, one example per view | more than a set number of category radii from every object (`ObjectDB::novelty`) |
+| embedding | the 512-value ResNet18 embedding of the upright crop, nearest neighbour under cosine distance | at run time, one example per view | the nearest example is further than a set cosine distance |
+| CNN | the upright crop, through ResNet18 fine-tuned on crops of the objects | only by training again in Python | the top probability is below a set value |
+
+The networks see the object through `uprightCrop` (`crop.h`): rotated so its moment axis is horizontal, the far-reaching end to the right, with a margin, square. `deskscope-crops` makes the CNN's training crops with the same function and settings, so training and live crops match. All three learn from the same labelled stills, so the comparison is fair: the shape and embedding databases are built from them, and the CNN trains on their crops, holding out a fifth of them for validation and never seeing a test frame.
 
 ## Geometry
 

@@ -8,7 +8,7 @@ The classical stages are written in C++ on raw pixels and run live; the networks
 
 `C++17 · OpenCV · ONNX Runtime · PyTorch · CMake · GoogleTest`
 
-> **Status: in progress.** The classical pipeline runs live: it finds the objects on the desk, recognises them, learns new ones and flags what it has never seen. The other stages land one by one, following the roadmap below; features are listed there, not here, until they work.
+> **Status: in progress.** The pipeline runs live: it finds the objects on the desk and names them by shape, by an image embedding or by a CNN trained on them, learns new ones and flags what it has never seen. The other stages land one by one, following the roadmap below; features are listed there, not here, until they work.
 
 ## Roadmap
 
@@ -16,7 +16,7 @@ The classical stages are written in C++ on raw pixels and run live; the networks
 - [x] **Core library:** filters, segmentation, features and recognition, each tested against OpenCV
 - [x] **Live pipeline:** camera and replay, object segmentation, kNN recognition, learning new objects, unknown-object detection
 - [x] **Geometry:** camera calibration; target pose from a checkerboard, a painting or ArUco markers; an animated 3D scene drawn on the target
-- [ ] **Deep recognition:** monocular depth with stabilisation, an embedding recogniser, a CNN trained on your objects
+- [x] **Deep recognition:** monocular depth with stabilisation, an embedding recogniser, a CNN trained on your objects
 - [ ] **Search and style:** "find similar" over a gallery, effect modes, depth-based occlusion
 - [ ] **Evaluation:** accuracy per recogniser on unseen sessions, latency per stage, AR error, with every number reproducible
 
@@ -49,32 +49,44 @@ ONNX Runtime is optional. Without it, everything builds and the deep-learning st
 ./build/bin/deskscope 1 --db objects.csv    # another camera, with an object database
 ./build/bin/deskscope clip.mp4              # a video or an image
 ./build/bin/deskscope frames/ --fps 5       # a folder of frames, replayed in order
+./build/bin/deskscope --db objects.csv --embeddings embeddings.csv --coreml
 ```
 
-Point the camera down at objects on white paper. Each object gets its oriented box and axis and a name: green when it is recognised, orange with a question mark when it is unlike anything learned, red when it runs off the frame, which usually means a hand is still on it. `--db` loads the object database and saves what is learned back to it.
+Point the camera down at objects on white paper. Each object gets its oriented box and axis and a name: green when it is recognised, orange with a question mark when it is unlike anything learned, red when it runs off the frame, which usually means a hand is still on it.
+
+Objects are named by one of three recognisers, switched with `e`: **shape**, the hand-built shape features with nearest neighbour; **embedding**, a pretrained ResNet18's description of the object's upright crop, nearest neighbour under cosine distance; and **CNN**, the same ResNet18 fine-tuned on crops of your objects. The status bar shows which is active. The shape and embedding recognisers learn at run time; `--db` and `--embeddings` load their databases and save what is learned back to them. The CNN learns only by training (see [`training/`](training/README.md)). The networks are read from `models/` (`--models` for another folder) and run on the CPU, or on Core ML with `--coreml`; a recogniser whose network is missing is skipped.
 
 | Key | Does |
 |---|---|
+| `e` | Next recogniser: shape, embedding, CNN, skipping any that did not load |
 | `n` | Name the object under the camera: type the name in the terminal |
 | `a` | Auto-learn on or off: an unknown object held still for a moment is learned as `object-N` |
 | `d` | Delete the last example, or all the samples of an auto-learned object |
-| `w` | Write the database |
-| `[` `]` | Lower or raise the novelty threshold for calling an object unknown |
-| `k` | Switch between nearest neighbour and a vote among the 3 nearest |
+| `w` | Write the active recogniser's database |
+| `[` `]` | Lower or raise the threshold for calling an object unknown, in the active recogniser's units |
+| `k` | Shape: switch between nearest neighbour and a vote among the 3 nearest |
 | `v` | Picture-in-picture: off, the binary image, the regions |
 | space, `s`, `q` | Pause; save the frame and the annotated view to `captures/`; quit |
 
+`n`, `a`, `d` and `w` act on the shape or embedding recogniser, whichever is active; the CNN says it cannot learn.
+
 ### Tools
 
-`deskscope-db` builds the object database from labelled photos. The label is the file name without its trailing index (`bell_13.png` is a bell), or the name of the sub-folder the photo is in. `deskscope-eval` scores a database on a test set with one sub-folder of frames per object; sub-folders named `unknown_*` hold objects that were never learned.
+`deskscope-db` builds an object database from labelled photos. The label is the file name without its trailing index (`bell_13.png` is a bell), or the name of the sub-folder the photo is in. It stores shape features, or with `--recogniser embedding` the embedding of each object's crop. `deskscope-crops` cuts every photo's object out, upright and square, into one folder per label: the training data for the CNN. `deskscope-eval` scores a recogniser on a test set with one sub-folder of frames per object; sub-folders named `unknown_*` hold objects that were never learned.
 
 ```sh
 ./build/bin/deskscope-db build train/ objects.csv
+./build/bin/deskscope-db build train/ embeddings.csv --recogniser embedding
 ./build/bin/deskscope-db show objects.csv
+./build/bin/deskscope-crops train/ crops/train          # then train the CNN: training/README.md
+
 ./build/bin/deskscope-eval objects.csv test/ --sweep --csv confusion.csv --sweep-csv sweep.csv
+./build/bin/deskscope-eval test/ --recogniser embedding --train train/ --sweep
+./build/bin/deskscope-eval test/ --recogniser cnn --sweep
+./build/bin/deskscope-eval test/ --compare --db objects.csv --train train/ --compare-csv compare.csv
 ```
 
-The evaluation reports accuracy overall and per object, the confusion matrix, the share of never-learned frames rejected as unknown and of known frames wrongly rejected. With `--sweep` it shows both rates across a range of thresholds and suggests the one where the two mistakes balance. `--threshold <t>` and `--knn <k>` change the settings it scores.
+The evaluation reports accuracy overall and per object, the confusion matrix, the share of never-learned frames rejected as unknown and of known frames wrongly rejected, and the time to recognise an object. With `--sweep` it shows both rates across a range of thresholds and suggests the one where the two mistakes balance. `--threshold <t>` (in the recogniser's own units) and `--knn <k>` change the settings it scores. The embedding database comes from `--embeddings` or is built from the stills in `--train`; the CNN from `models/` (`--cnn-model`). `--compare` segments each frame once, names it with all three recognisers, and prints one table: accuracy, the two rejection rates at each recogniser's default threshold and at its suggested one, and milliseconds a frame.
 
 Calibrate a camera from views of a 9x6 checkerboard, then replay a recording with augmented reality drawn on its target:
 
@@ -95,7 +107,7 @@ Calibrate a camera from views of a 9x6 checkerboard, then replay a recording wit
 |---|---|
 | `core/` | The vision library: no camera, no windows, so every stage is testable on recorded frames |
 | `app/` | The live program |
-| `tools/` | Command-line programs: build and evaluate the object database, calibrate a camera, replay AR on a recording |
+| `tools/` | Command-line programs: crop objects for the networks, build object databases, evaluate and compare the recognisers, calibrate a camera, replay AR on a recording |
 | `training/` | Python (uv): exports the image embedding and trains the object classifier, both to ONNX |
 | `tests/` | Unit tests (GoogleTest) |
 | `models/` | Download script and model sources |

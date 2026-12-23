@@ -14,22 +14,31 @@ Writes `models/resnet18_embedding.onnx`: torchvision's ResNet18 with ImageNet we
 
 ## The object classifier
 
+The classifier trains on upright crops of your objects, cut by `deskscope-crops` with the same function the live recognisers use, so it is trained on exactly what it will be shown. From the repository root, with the labelled stills in `data/objects/train/` (`bell_13.png`, ...) and recorded test frames in `data/objects/test/<label>/`:
+
 ```sh
-uv run train_classifier.py --crops path/to/crops --epochs 20 --out ../models
+./build/bin/deskscope-crops data/objects/train data/crops/train
+./build/bin/deskscope-crops data/objects/test data/crops/test     # for looking at; training never reads it
+
+cd training
+uv sync
+uv run python train_classifier.py --crops ../data/crops --out ../models
 ```
 
-`--crops` holds one folder of images per object:
+`--crops` holds one folder of images per object, and the script reads only its `train/` folder:
 
 ```
-crops/train/mug/*.png
-crops/train/stapler/*.png
+crops/train/bell/bell_13.png
+crops/train/game box/game box_20.png
 ...
 ```
 
-A fifth of each object's crops is held out for validation (`--val-fraction`). The script fine-tunes an ImageNet-pretrained ResNet18 (why ResNet18 is explained at the top of `train_classifier.py`), keeps the weights from the epoch with the best validation accuracy, and writes:
+A fifth of each object's crops is held out for validation (`--val-fraction`). The test frames are never used, so the CNN learns from the same stills the shape and embedding recognisers are built from, and `deskscope-eval --compare` compares the three fairly. The script fine-tunes an ImageNet-pretrained ResNet18 (why ResNet18 is explained at the top of `train_classifier.py`), keeps the weights from the epoch with the best validation accuracy, and writes:
 
 - `object_classifier.onnx`: input `image` of 1×3×224×224, output `probabilities` of 1×N, softmax included;
 - `object_classifier.labels.txt`: the N labels, one per line, in output order.
+
+`deskscope` and `deskscope-eval` pick both files up from `models/`.
 
 Training augments every crop with a random rotation, flips, a random scale and crop, and colour jitter, which a few dozen photos per object need. It runs on Apple's GPU (MPS) when available. Seeds are fixed (`--seed`), so the split and augmentation repeat; GPU kernels can still differ slightly between runs.
 
