@@ -15,15 +15,23 @@ endif()
 include(GoogleTest)
 
 add_executable(deskscope_tests
+  test_depth.cpp
+  test_depth_stabiliser.cpp
   test_features.cpp
   test_imgproc.cpp
+  test_onnx_model.cpp
   test_recognise.cpp
   test_retrieval.cpp
   test_segment.cpp
   test_shape.cpp
   test_version.cpp
 )
-target_link_libraries(deskscope_tests PRIVATE Deskscope::core GTest::gtest_main deskscope_warnings)
-# the tests check the library reports the version CMake gave it
-target_compile_definitions(deskscope_tests PRIVATE DESKSCOPE_EXPECTED_VERSION="${PROJECT_VERSION}")
+target_link_libraries(deskscope_tests PRIVATE Deskscope::core opencv_imgcodecs GTest::gtest_main
+  deskscope_warnings)
+target_compile_definitions(deskscope_tests PRIVATE
+  # the tests check the library reports the version CMake gave it
+  DESKSCOPE_EXPECTED_VERSION="${PROJECT_VERSION}"
+  # tests that need a network look for it here and skip when it is missing
+  DESKSCOPE_MODELS_DIR="${PROJECT_SOURCE_DIR}/models"
+  DESKSCOPE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 gtest_discover_tests(deskscope_tests)

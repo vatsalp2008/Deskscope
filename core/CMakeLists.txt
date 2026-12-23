@@ -2,9 +2,13 @@
 # stage can be tested and benchmarked on recorded frames.
 
 add_library(deskscope_core
+  src/depth.cpp
+  src/depth_stabiliser.cpp
   src/features.cpp
   src/imgproc.cpp
   src/morphology.cpp
+  src/onnx_model.cpp
+  src/onnx_session.cpp
   src/recognise.cpp
   src/regions.cpp
   src/retrieval.cpp

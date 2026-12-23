@@ -20,18 +20,19 @@ flowchart LR
 
 | Module | Responsibility | Status |
 |---|---|---|
-| `core/` | The vision library: no windows, no camera, no clock, so every stage runs on recorded frames in tests and benchmarks | classical modules done |
+| `core/` | The vision library: no windows, no camera, no clock, so every stage runs on recorded frames in tests and benchmarks | classical modules and network runners done |
 | `core` · imgproc | Filters written on raw pixels: blur, gradients, quantisation, cartoon, colour and depth effects | done, tested against OpenCV |
 | `core` · segment | Thresholding, morphology, connected regions | done, tested against OpenCV |
 | `core` · shape | Moments, the oriented bounding box, invariant shape features | done, tested against OpenCV |
 | `core` · features | Colour histograms, texture descriptors | done |
-| `core` · recognise | Scaled-Euclidean kNN, embedding nearest neighbour, the trained CNN; unknown-object rejection | kNN and unknown-object rejection done; embedding and CNN planned |
+| `core` · recognise | Scaled-Euclidean kNN, embedding nearest neighbour, the trained CNN; unknown-object rejection | kNN and unknown-object rejection done; embedding and CNN recognisers to wire up |
 | `core` · retrieval | Ranking a gallery by feature distance | done |
 | `core` · geometry | Camera calibration, target and marker pose, the table plane, measurement in centimetres | planned |
-| `core` · depth | Monocular depth through ONNX Runtime, with temporal stabilisation | planned |
+| `core` · depth | Monocular depth through ONNX Runtime, with temporal stabilisation | done ([ADR 2](adr/0003-depth-input-and-provider.md)) |
+| `core` · onnx_model | Image preprocessing shared with the Python side, and a runner for the embedding and the CNN | done, outputs match PyTorch |
 | `app/` | The live program: source, pipeline, overlay, controls | frame viewer |
 | `tools/` | Command-line programs: calibrate, build the object database, evaluate, benchmark | planned |
-| `training/` | Python: capture a data set, train the object CNN in PyTorch, export to ONNX | planned |
+| `training/` | Python: export the image embedding, train the object CNN in PyTorch, export both to ONNX | done; awaits object crops from the pipeline |
 | `tests/` | GoogleTest: each hand-written stage against OpenCV, geometry round trips, replayed sessions | started |
 
 ## Rules the code keeps
