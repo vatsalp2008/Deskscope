@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Homebrew OpenCV 4 with ONNX Runtime: the full build
+          - name: macOS (OpenCV 4, ONNX Runtime)
+            os: macos-15
+            preset: macos
+          # Ubuntu's OpenCV without ONNX Runtime: checks everything builds
+          # and runs without the deep models
+          - name: Ubuntu (system OpenCV, no ONNX Runtime)
+            os: ubuntu-24.04
+            preset: linux
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install opencv@4 onnxruntime
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopencv-dev
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DDESKSCOPE_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }} -j 4
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+      - name: Version
+        run: ./build/bin/deskscope --version
