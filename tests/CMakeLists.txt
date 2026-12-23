@@ -17,11 +17,14 @@ include(GoogleTest)
 add_executable(deskscope_tests
   test_ar_scene.cpp
   test_dataset.cpp
+  test_depth.cpp
+  test_depth_stabiliser.cpp
   test_feature_target.cpp
   test_features.cpp
   test_geometry.cpp
   test_imgproc.cpp
   test_markers.cpp
+  test_onnx_model.cpp
   test_pipeline.cpp
   test_recognise.cpp
   test_retrieval.cpp
@@ -31,7 +34,11 @@ add_executable(deskscope_tests
 )
 # calib3d: the geometry tests render their own views through a known camera.
 target_link_libraries(deskscope_tests PRIVATE
-  Deskscope::core opencv_calib3d GTest::gtest_main deskscope_warnings)
-# the tests check the library reports the version CMake gave it
-target_compile_definitions(deskscope_tests PRIVATE DESKSCOPE_EXPECTED_VERSION="${PROJECT_VERSION}")
+  Deskscope::core opencv_calib3d opencv_imgcodecs GTest::gtest_main deskscope_warnings)
+target_compile_definitions(deskscope_tests PRIVATE
+  # the tests check the library reports the version CMake gave it
+  DESKSCOPE_EXPECTED_VERSION="${PROJECT_VERSION}"
+  # tests that need a network look for it here and skip when it is missing
+  DESKSCOPE_MODELS_DIR="${PROJECT_SOURCE_DIR}/models"
+  DESKSCOPE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 gtest_discover_tests(deskscope_tests)

@@ -20,21 +20,22 @@ flowchart LR
 
 | Module | Responsibility | Status |
 |---|---|---|
-| `core/` | The vision library: no windows, no camera, no clock, so every stage runs on recorded frames in tests and benchmarks | classical modules, the frame pipeline and geometry done |
+| `core/` | The vision library: no windows, no camera, no clock, so every stage runs on recorded frames in tests and benchmarks | classical modules, the frame pipeline, geometry and network runners done |
 | `core` · imgproc | Filters written on raw pixels: blur, gradients, quantisation, cartoon, colour and depth effects | done, tested against OpenCV |
 | `core` · segment | Thresholding, morphology, connected regions | done, tested against OpenCV |
 | `core` · shape | Moments, the oriented bounding box, invariant shape features | done, tested against OpenCV |
 | `core` · features | Colour histograms, texture descriptors | done |
-| `core` · recognise | Scaled-Euclidean kNN, embedding nearest neighbour, the trained CNN; unknown-object rejection | kNN and unknown-object rejection done; embedding and CNN planned |
+| `core` · recognise | Scaled-Euclidean kNN, embedding nearest neighbour, the trained CNN; unknown-object rejection | kNN and unknown-object rejection done; embedding and CNN recognisers to wire up |
 | `core` · retrieval | Ranking a gallery by feature distance | done |
 | `core` · pipeline | One frame through every stage to a list of detections, each named or marked unknown; learning objects by name and automatically | done |
 | `core` · overlay | Drawing detections: oriented boxes, names, the unknown and cut-off marks | done |
 | `core` · dataset | Image folders: replay order, labels from file and folder names | done |
 | `core` · geometry | Camera calibration; the pose of a checkerboard, a painting (SIFT or ORB, with optical-flow tracking) or ArUco markers; drawing axes, boxes and an animated, shaded 3D scene with shadows | done, tested on synthetic views through a known camera |
-| `core` · depth | Monocular depth through ONNX Runtime, with temporal stabilisation | planned |
+| `core` · depth | Monocular depth through ONNX Runtime, with temporal stabilisation | done ([ADR 3](adr/0003-depth-input-and-provider.md)) |
+| `core` · onnx_model | Image preprocessing shared with the Python side, and a runner for the embedding and the CNN | done, outputs match PyTorch |
 | `app/` | The live program: source, pipeline, overlay, controls | live recognition from a camera, video, image or replayed folder, with learning; deep stages planned |
 | `tools/` | Command-line programs: build and evaluate the object database, calibrate, replay AR, benchmark | `deskscope-db`, `deskscope-eval`, `deskscope-calibrate` and `deskscope-ar` done; benchmark planned |
-| `training/` | Python: capture a data set, train the object CNN in PyTorch, export to ONNX | planned |
+| `training/` | Python: export the image embedding, train the object CNN in PyTorch, export both to ONNX | done; awaits object crops from the pipeline |
 | `tests/` | GoogleTest: each hand-written stage against OpenCV, geometry round trips, replayed sessions | stages and the pipeline on synthetic frames; geometry and replayed sessions planned |
 
 ## Geometry

@@ -27,12 +27,16 @@ endif()
 add_library(deskscope_core
   src/ar_scene.cpp
   src/dataset.cpp
+  src/depth.cpp
+  src/depth_stabiliser.cpp
   src/feature_target.cpp
   src/features.cpp
   src/geometry.cpp
   src/imgproc.cpp
   src/markers.cpp
   src/morphology.cpp
+  src/onnx_model.cpp
+  src/onnx_session.cpp
   src/overlay.cpp
   src/pipeline.cpp
   src/recognise.cpp

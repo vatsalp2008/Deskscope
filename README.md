@@ -96,6 +96,7 @@ Calibrate a camera from views of a 9x6 checkerboard, then replay a recording wit
 | `core/` | The vision library: no camera, no windows, so every stage is testable on recorded frames |
 | `app/` | The live program |
 | `tools/` | Command-line programs: build and evaluate the object database, calibrate a camera, replay AR on a recording |
+| `training/` | Python (uv): exports the image embedding and trains the object classifier, both to ONNX |
 | `tests/` | Unit tests (GoogleTest) |
 | `models/` | Download script and model sources |
 | `docs/` | [Architecture](docs/architecture.md) and [decision records](docs/adr/) |

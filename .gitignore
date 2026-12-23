@@ -5,6 +5,7 @@ compile_commands.json
 # Downloaded and trained models
 models/*.onnx
 models/*.part
+models/*.labels.txt
 
 # Frames saved with the s key, and local data
 captures/
