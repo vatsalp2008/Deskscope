@@ -15,8 +15,10 @@ endif()
 include(GoogleTest)
 
 add_executable(deskscope_tests
+  test_dataset.cpp
   test_features.cpp
   test_imgproc.cpp
+  test_pipeline.cpp
   test_recognise.cpp
   test_retrieval.cpp
   test_segment.cpp

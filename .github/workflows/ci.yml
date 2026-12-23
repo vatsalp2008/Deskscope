@@ -52,3 +52,9 @@ jobs:
       - name: Start the app
         if: runner.os == 'Linux'
         run: ./build/bin/deskscope --version
+
+      # The tools load no video I/O, so they start on both runners.
+      - name: Start the tools
+        run: |
+          ./build/bin/deskscope-db --help
+          ./build/bin/deskscope-eval --help

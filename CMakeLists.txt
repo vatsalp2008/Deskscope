@@ -6,6 +6,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Optimised unless asked otherwise, as the presets are. Every stage is a loop
+# over pixels written by hand, and unoptimised it runs several times slower:
+# too slow for a live camera, and the tests take a minute.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
 # Every program lands in build/bin, so there is one place to run them from.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
@@ -49,6 +56,7 @@ endif()
 
 add_subdirectory(core)
 add_subdirectory(app)
+add_subdirectory(tools)
 
 if(DESKSCOPE_BUILD_TESTS)
   enable_testing()

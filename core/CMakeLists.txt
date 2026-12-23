@@ -2,9 +2,12 @@
 # stage can be tested and benchmarked on recorded frames.
 
 add_library(deskscope_core
+  src/dataset.cpp
   src/features.cpp
   src/imgproc.cpp
   src/morphology.cpp
+  src/overlay.cpp
+  src/pipeline.cpp
   src/recognise.cpp
   src/regions.cpp
   src/retrieval.cpp
