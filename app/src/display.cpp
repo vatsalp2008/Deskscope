@@ -84,8 +84,9 @@ cv::Mat renderView(const cv::Mat& frame, const LiveSession& session, const LoopS
   const deskscope::ThresholdScale& scale = rec.scale();
   char buf[256];
 
-  std::snprintf(buf, sizeof(buf), "%.0f fps   threshold %d   %s%s", loop.fps, r.threshold,
-                loop.source.c_str(), loop.paused ? "   paused" : "");
+  const std::string effect = loop.effect.empty() ? "" : "   effect: " + loop.effect;
+  std::snprintf(buf, sizeof(buf), "%.0f fps   threshold %d   %s%s%s", loop.fps, r.threshold,
+                loop.source.c_str(), effect.c_str(), loop.paused ? "   paused" : "");
   drawFitted(canvas, buf, cv::Point(10, frame.rows + kLineHeight), kTextScale, kWhite);
 
   std::string learning;

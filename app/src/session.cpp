@@ -175,6 +175,13 @@ bool LiveSession::handleKey(int key) {
   }
 }
 
+bool LiveSession::use(ds::RecogniserKind kind) {
+  if (kind != ds::RecogniserKind::Shape && !available(kind)) return false;
+  pipeline_.setRecogniser(available(kind));  // nullptr: the shape recogniser
+  learner_.reset();
+  return true;
+}
+
 void LiveSession::nextRecogniser() {
   const ds::RecogniserKind current = pipeline_.recogniser().kind();
   const auto at = std::find(std::begin(kCycle), std::end(kCycle), current);
@@ -332,6 +339,8 @@ void printKeys() {
                "  [ ]    lower / raise the threshold for calling an object unknown\n"
                "  k      shape: nearest neighbour / vote among the 3 nearest\n"
                "  v      picture-in-picture: off, binary, regions\n"
+               "  0-6    effect: off, sepia, cartoon, quantise, colour pop, depth fog, depth edges\n"
+               "         (the depth effects need --depth-model)\n"
                "  space  pause    s  save the frame    h  this help    q  quit\n"
                "n, a, d and w apply to the shape and embedding recognisers; the CNN cannot learn.\n\n";
 }

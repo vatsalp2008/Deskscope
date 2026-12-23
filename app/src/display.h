@@ -17,11 +17,15 @@ struct LoopStatus {
   double fps = 0.0;
   bool paused = false;
   std::string source;
+  std::string effect;  // the style effect on, for the status bar; empty for none
 };
 
 // Returns the frame with everything drawn on it and the status bar below,
-// so the result is taller than the frame. The palette keeps region colours
-// steady from frame to frame, so it lives as long as the window.
+// so the result is taller than the frame. frame is what to draw on: the
+// camera frame, or the same restyled by an effect (effects.h); the
+// detections drawn are the session's, found on the original. The palette
+// keeps region colours steady from frame to frame, so it lives as long as
+// the window.
 cv::Mat renderView(const cv::Mat& frame, const LiveSession& session, const LoopStatus& loop,
                    deskscope::RegionPalette& palette);
 

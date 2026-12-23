@@ -2,10 +2,12 @@
 // of recorded frames go through the object pipeline, and every object on the
 // desk is outlined and named, or marked unknown. Objects are named by shape,
 // by an image embedding or by a CNN, switched with a key, and learned by name
-// with a key press, or automatically when held still.
+// with a key press, or automatically when held still. A style effect can be
+// drawn under the overlay, including two that use monocular depth.
 //
 // Usage: deskscope [camera index | video | image | folder] [--db <file>]
 //                  [--embeddings <file>] [--models <dir>] [--coreml] [--fps <n>]
+//                  [--depth-model <onnx>]
 //        deskscope --version
 // The keys are listed by printKeys in session.cpp, and on h.
 
@@ -25,6 +27,7 @@
 #include "deskscope/segment.h"
 #include "deskscope/version.h"
 #include "display.h"
+#include "effects.h"
 #include "session.h"
 #include "source.h"
 
@@ -35,12 +38,13 @@ const char* const kWindow = "Deskscope";
 struct Args {
   std::string source = "0";
   app::SessionOptions session;
-  double fps = 10.0;  // pace of a folder replay
+  std::string depthModel;  // for the depth effects; empty: none
+  double fps = 10.0;       // pace of a folder replay
 };
 
 void printUsage() {
   std::cout << "Usage: deskscope [source] [--db <file>] [--embeddings <file>] [--models <dir>]\n"
-               "                 [--coreml] [--fps <n>]\n"
+               "                 [--coreml] [--fps <n>] [--depth-model <onnx>]\n"
                "       deskscope --version\n"
                "\n"
                "source        a camera index (default 0), a video, an image, or a folder of\n"
@@ -49,7 +53,9 @@ void printUsage() {
                "--embeddings  the same for the embedding recogniser\n"
                "--models      folder holding the networks (default models)\n"
                "--coreml      run the networks on Core ML instead of the CPU\n"
-               "--fps         frames a second when replaying a folder (default 10)\n";
+               "--fps         frames a second when replaying a folder (default 10)\n"
+               "--depth-model the depth network, for the depth effects (keys 5 and 6), such as\n"
+               "              models/depth_anything_v2_small_fp16.onnx; it runs only while one is on\n";
 }
 
 // Saves the frame and the annotated view as captures/deskscope_<time>.png and
@@ -83,7 +89,8 @@ int main(int argc, char** argv) {
         printUsage();
         return 0;
       }
-      const bool takesValue = a == "--db" || a == "--embeddings" || a == "--models" || a == "--fps";
+      const bool takesValue =
+          a == "--db" || a == "--embeddings" || a == "--models" || a == "--fps" || a == "--depth-model";
       if (takesValue && i + 1 >= argc) throw std::invalid_argument(a + " needs a value");
       if (a == "--db") {
         args.session.db = argv[++i];
@@ -95,6 +102,8 @@ int main(int argc, char** argv) {
         args.session.coreMl = true;
       } else if (a == "--fps") {
         args.fps = std::stod(argv[++i]);
+      } else if (a == "--depth-model") {
+        args.depthModel = argv[++i];
       } else if (a.rfind("--", 0) == 0) {
         throw std::invalid_argument("unknown option " + a);
       } else {
@@ -121,12 +130,20 @@ int main(int argc, char** argv) {
   std::cout << "Showing " << source.description() << "\n";
   app::printKeys();
 
+  app::EffectOptions effectOptions;
+  effectOptions.depthModel = args.depthModel;
+  effectOptions.coreMl = args.session.coreMl;
+  effectOptions.coreMlCacheDir = (std::filesystem::path(args.session.modelsDir) / ".coreml-cache").string();
+  app::Effects effects(effectOptions);
+
   cv::namedWindow(kWindow, cv::WINDOW_AUTOSIZE);
   deskscope::RegionPalette palette;
   app::LoopStatus status;
   status.source = source.description();
 
-  cv::Mat frame, view;
+  // styled: the frame with the effect applied, made again only when the
+  // frame or a setting changes, so a paused frame does not rerun depth.
+  cv::Mat frame, styled, view;
   bool redo = true;  // process the frame again: a key changed something
   auto lastFrame = std::chrono::steady_clock::now();
 
@@ -145,14 +162,20 @@ int main(int argc, char** argv) {
     }
 
     try {
-      if (fresh || redo) session->process(frame, fresh);
+      if (fresh || redo) {
+        session->process(frame, fresh);
+        styled = effects.apply(frame, session->result());
+        const std::string note = effects.takeMessage();
+        if (!note.empty()) session->say(note);
+      }
     } catch (const std::exception& e) {
       // a frame the pipeline cannot take, such as a database of other features
       std::cerr << e.what() << "\n";
       break;
     }
     redo = false;
-    view = app::renderView(frame, *session, status, palette);
+    status.effect = effects.describe();
+    view = app::renderView(styled, *session, status, palette);
     cv::imshow(kWindow, view);
 
     // A replay keeps its recorded pace; a camera sets its own; a paused or
@@ -177,6 +200,9 @@ int main(int argc, char** argv) {
       std::cout << "Saved " << saveCapture(frame, view) << "\n";
     } else if (k == 'h') {
       app::printKeys();
+    } else if (const auto note = effects.handleKey(k)) {
+      session->say(*note);
+      redo = true;
     } else {
       redo = session->handleKey(k);
     }

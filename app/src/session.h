@@ -57,6 +57,15 @@ class LiveSession {
   // Handles a key. Returns false if the key is not one of the session's.
   bool handleKey(int key);
 
+  // Names objects with the recogniser of a kind from now on, as e does, but
+  // directly and without a message. Returns false, changing nothing, if
+  // that recogniser could not be loaded.
+  bool use(deskscope::RecogniserKind kind);
+
+  // Shows a message in the status bar for a few seconds, and prints it. For
+  // the session's own keys, and the loop's, such as the effects.
+  void say(const std::string& text);
+
   // Saves unsaved changes to the databases that have a path; otherwise
   // reminds that they are about to be lost. Call once, on the way out.
   void finish();
@@ -82,7 +91,6 @@ class LiveSession {
   std::string pathFor(deskscope::RecogniserKind kind) const;
   // Says why the active recogniser cannot learn, and returns true, if it cannot.
   bool refuseLearning();
-  void say(const std::string& text);
 
   SessionOptions options_;
   deskscope::ObjectPipeline pipeline_;
